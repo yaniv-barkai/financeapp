@@ -95,11 +95,12 @@ export async function deleteTransaction(
 
   const softKey = softKeyFromTransaction(tx);
   if (softKey) {
+    const rawDate: unknown = tx.date;
     const date =
-      tx.date instanceof Timestamp
-        ? tx.date.toDate()
-        : tx.date instanceof Date
-          ? tx.date
+      rawDate instanceof Timestamp
+        ? rawDate.toDate()
+        : rawDate instanceof Date
+          ? rawDate
           : null;
     if (date) {
       const suppressionRef = doc(
