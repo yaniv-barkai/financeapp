@@ -131,7 +131,7 @@ export default function TransactionsPage() {
       cancelLabel: t.transactions_cancel,
     });
     if (!ok) return;
-    await deleteTransaction(user.uid, activeBookId, tx.id);
+    await deleteTransaction(user.uid, activeBookId, tx);
     if (tx.recurringId) {
       await skipRecurringPeriod(user.uid, activeBookId, tx.recurringId, end);
     }

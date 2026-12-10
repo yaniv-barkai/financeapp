@@ -62,7 +62,6 @@ export interface Translations {
   dashboard_income_missing_category: string;
   dashboard_budget_over: string;
   dashboard_budget_left: string;
-  dashboard_budget_rollover: string;
 
   // Transactions page
   transactions_title: string;
@@ -142,6 +141,7 @@ export interface Translations {
   monthly_budget_income_total_hint: string;
   monthly_budget_section_income: string;
   monthly_budget_section_expenses: string;
+  monthly_budget_debts_hint: string;
   monthly_budget_received: string;
   monthly_budget_copy_sim: string;
   monthly_budget_copy_sim_done: string;
@@ -220,6 +220,10 @@ export interface Translations {
   settings_alerts_email_override: string;
   settings_alerts_email_placeholder: string;
   settings_alerts_saved: string;
+  settings_alerts_test: string;
+  settings_alerts_testing: string;
+  settings_alerts_test_ok: string;
+  settings_alerts_test_fail: string;
 
   settings_ai_title: string;
   settings_ai_description: string;
@@ -346,6 +350,10 @@ export interface Translations {
   import_col_tags: string;
   import_duplicates: string;
   import_duplicate_badge: string;
+  import_other_book_badge: string;
+  import_other_book_fallback: string;
+  import_deleted_badge: string;
+  import_duplicate_check_failed: string;
   import_auto_hint: string;
   import_importing: string;
   import_done_title: string;
@@ -511,6 +519,7 @@ export interface Translations {
   debts_mark_open: string;
   debts_celebration_title: string;
   debts_recurring_synced: string;
+  debts_balance_updated: string;
   debts_load_error: string;
   debts_loading: string;
 
@@ -755,6 +764,8 @@ export interface Translations {
   guide_looks_good: string;
   guide_looks_good_done: string;
   guide_cta: string;
+  /** Button label in alert emails (absolute link to the matching page). */
+  guide_email_cta: string;
   guide_setup_categories_title: string;
   guide_setup_categories_reason: string;
   guide_setup_import_title: string;
@@ -838,7 +849,6 @@ const en: Translations = {
   dashboard_income_missing_category: "Missing category",
   dashboard_budget_over: "over",
   dashboard_budget_left: "left",
-  dashboard_budget_rollover: "carried from last month",
 
   transactions_title: "Transactions",
   transactions_last_updated: "Last updated",
@@ -914,6 +924,8 @@ const en: Translations = {
   monthly_budget_income_total_hint: "Sum of income categories",
   monthly_budget_section_income: "Income",
   monthly_budget_section_expenses: "Expenses",
+  monthly_budget_debts_hint:
+    "Open debt payments are included in Budgeted and Left. Change a row if you're paying more this month.",
   monthly_budget_received: "Received",
   monthly_budget_copy_sim: "Copy from simulation",
   monthly_budget_copy_sim_done: "Copied from your saved simulation — review and save",
@@ -974,7 +986,7 @@ const en: Translations = {
   settings_rebuild_done: "Rebuilt {n} merchant categories",
 
   settings_max_title: "MAX Credit Card Sync",
-  settings_max_description: "Transactions are imported daily via GitHub Actions. Store MAX credentials in your repo Secrets — never in this app.",
+  settings_max_description: "Import MAX transactions manually when you want (daily or weekly). Store MAX credentials in your repo Secrets — never in this app.",
   settings_max_secrets_title: "One-time setup",
   settings_max_secrets_steps: "In GitHub: Settings → Secrets and variables → Actions. Add MAX_USERNAME, MAX_PASSWORD, FIREBASE_SERVICE_ACCOUNT_KEY, OPENAI_API_KEY, SYNC_USER_UID, and SYNC_BOOK_ID.",
   settings_max_run_workflow: "Run sync manually",
@@ -992,6 +1004,10 @@ const en: Translations = {
   settings_alerts_email_override: "Alert email (optional)",
   settings_alerts_email_placeholder: "Defaults to your login email",
   settings_alerts_saved: "Alert settings saved",
+  settings_alerts_test: "Send test email",
+  settings_alerts_testing: "Sending…",
+  settings_alerts_test_ok: "Test email sent to {email}",
+  settings_alerts_test_fail: "Could not send test email",
 
   settings_ai_title: "AI assistants (MCP)",
   settings_ai_description: "Let AI assistants like Claude, Cursor or LM Studio read your finances — and optionally add transactions and tasks — through a personal access token.",
@@ -1117,8 +1133,12 @@ const en: Translations = {
   import_col_category: "Category",
   import_col_book: "Book",
   import_col_tags: "Tags",
-  import_duplicates: "{n} already in your book (skipped)",
+  import_duplicates: "{n} already known (skipped)",
   import_duplicate_badge: "known",
+  import_other_book_badge: "in {book}",
+  import_other_book_fallback: "another book",
+  import_deleted_badge: "removed",
+  import_duplicate_check_failed: "Could not check for existing expenses. Nothing was auto-skipped.",
   import_auto_hint: "✦ = auto-categorized from merchant history",
   import_importing: "Importing…",
   import_done_title: "Import complete!",
@@ -1211,7 +1231,7 @@ const en: Translations = {
   debts_balance: "Balance",
   debts_monthly_payment: "Monthly payment",
   debts_monthly_payment_hint:
-    "If set, a recurring expense is created or updated automatically.",
+    "If set, a recurring expense is created or updated automatically. Each month the balance goes down by this payment (after interest).",
   debts_monthly_badge: "Monthly payment",
   debts_interest_rate: "Annual interest",
   debts_interest_rate_hint: "Leave empty if this debt has no interest.",
@@ -1294,6 +1314,8 @@ const en: Translations = {
   debts_mark_open: "Reopen",
   debts_celebration_title: "Debt paid off!",
   debts_recurring_synced: "Monthly payment synced to recurring",
+  debts_balance_updated:
+    "Updated balances for {n} debt(s) after this month's payments",
   debts_load_error: "Could not load debts",
   debts_loading: "Loading debts…",
 
@@ -1539,23 +1561,24 @@ const en: Translations = {
   guide_looks_good: "Looks good",
   guide_looks_good_done: "Categories confirmed",
   guide_cta: "Go",
-  guide_setup_categories_title: "Review your categories",
+  guide_email_cta: "Open in app",
+  guide_setup_categories_title: "Categories need a review",
   guide_setup_categories_reason: "Confirm or tweak the default categories so budgets match how you spend.",
-  guide_setup_import_title: "Import 3 months of history",
-  guide_setup_import_reason: "A few months of transactions make budgets and patterns reliable.",
-  guide_setup_recurring_title: "Add recurring expenses",
+  guide_setup_import_title: "Missing transaction history",
+  guide_setup_import_reason: "Import about 3 months of transactions so budgets and patterns become reliable.",
+  guide_setup_recurring_title: "Missing recurring expenses",
   guide_setup_recurring_reason: "Rent, subscriptions, and other fixed costs should be listed here.",
-  guide_setup_budget_current_title: "Set this month's budget",
+  guide_setup_budget_current_title: "Missing this month's budget",
   guide_setup_budget_current_reason: "Save a budget that fits within your monthly income — expenses should not exceed income.",
-  guide_setup_budget_next_title: "Set next month's budget",
+  guide_setup_budget_next_title: "Missing next month's budget",
   guide_setup_budget_next_reason: "Plan next month within your income before it starts.",
-  guide_habit_weekly_activity_title: "Log or sync this week",
-  guide_habit_weekly_activity_reason: "Keep the books fresh — add expenses or let bank sync run at least weekly.",
-  guide_habit_budget_current_title: "Set this month's budget",
+  guide_habit_weekly_activity_title: "Missing financial activity",
+  guide_habit_weekly_activity_reason: "No recent expenses or bank sync this week — add activity or run a sync.",
+  guide_habit_budget_current_title: "Missing this month's budget",
   guide_habit_budget_current_reason: "This month's budget is missing or exceeds your income.",
-  guide_habit_budget_next_title: "Set next month's budget",
+  guide_habit_budget_next_title: "Missing info for next month",
   guide_habit_budget_next_reason: "Month-end is close and next month's budget is missing or exceeds income.",
-  guide_habit_budget_mismatch_title: "Update budgets that drifted",
+  guide_habit_budget_mismatch_title: "Budgets no longer match spending",
   guide_habit_budget_mismatch_reason: "{count} categories are over budget or below recurring costs.",
   guide_habit_overdue_tasks_title: "Overdue savings tasks",
   guide_habit_overdue_tasks_reason: "You have {count} open tasks past their due date.",
@@ -1622,7 +1645,6 @@ const he: Translations = {
   dashboard_income_missing_category: "קטגוריה חסרה",
   dashboard_budget_over: "חריגה",
   dashboard_budget_left: "נותר",
-  dashboard_budget_rollover: "הועבר מהחודש הקודם",
 
   transactions_title: "עסקאות",
   transactions_last_updated: "עודכן לאחרונה",
@@ -1698,6 +1720,8 @@ const he: Translations = {
   monthly_budget_income_total_hint: "סכום קטגוריות ההכנסה",
   monthly_budget_section_income: "הכנסות",
   monthly_budget_section_expenses: "הוצאות",
+  monthly_budget_debts_hint:
+    "תשלומי החובות הפתוחים נכללים ב״תוקצב״ וב״נותר״. שנו שורה אם אתם משלמים יותר החודש.",
   monthly_budget_received: "התקבל",
   monthly_budget_copy_sim: "העתק מהסימולציה",
   monthly_budget_copy_sim_done: "הועתק מהסימולציה השמורה — בדקו ושמרו",
@@ -1758,7 +1782,7 @@ const he: Translations = {
   settings_rebuild_done: "שוחזרו {n} ספקים",
 
   settings_max_title: "סנכרון MAX",
-  settings_max_description: "עסקאות מיובאות יומית דרך GitHub Actions. שמור את פרטי MAX ב-Secrets של הריפו — לא באפליקציה.",
+  settings_max_description: "ייבוא עסקאות MAX ידנית כשאתה רוצה (יומי או שבועי). שמור את פרטי MAX ב-Secrets של הריפו — לא באפליקציה.",
   settings_max_secrets_title: "הגדרה חד-פעמית",
   settings_max_secrets_steps: "ב-GitHub: Settings → Secrets and variables → Actions. הוסף MAX_USERNAME, MAX_PASSWORD, FIREBASE_SERVICE_ACCOUNT_KEY, OPENAI_API_KEY, SYNC_USER_UID ו-SYNC_BOOK_ID.",
   settings_max_run_workflow: "הרץ סנכרון ידנית",
@@ -1776,6 +1800,10 @@ const he: Translations = {
   settings_alerts_email_override: "מייל להתראות (אופציונלי)",
   settings_alerts_email_placeholder: "ברירת מחדל: מייל ההתחברות",
   settings_alerts_saved: "הגדרות ההתראות נשמרו",
+  settings_alerts_test: "שלח מייל בדיקה",
+  settings_alerts_testing: "שולח…",
+  settings_alerts_test_ok: "מייל בדיקה נשלח אל {email}",
+  settings_alerts_test_fail: "שליחת מייל הבדיקה נכשלה",
 
   settings_ai_title: "עוזרי AI ‏(MCP)",
   settings_ai_description: "אפשר לעוזרי AI כמו Claude, ‏Cursor או LM Studio לקרוא את הנתונים הפיננסיים שלך — ואם תרצה גם להוסיף עסקאות ומשימות — באמצעות טוקן גישה אישי.",
@@ -1901,8 +1929,12 @@ const he: Translations = {
   import_col_category: "קטגוריה",
   import_col_book: "ספר",
   import_col_tags: "תגיות",
-  import_duplicates: "{n} כבר בספר (דולגו)",
+  import_duplicates: "{n} כבר מוכרות (דולגו)",
   import_duplicate_badge: "קיים",
+  import_other_book_badge: "בספר {book}",
+  import_other_book_fallback: "ספר אחר",
+  import_deleted_badge: "הוסר",
+  import_duplicate_check_failed: "לא ניתן לבדוק הוצאות קיימות. שום שורה לא דולגה אוטומטית.",
   import_auto_hint: "✦ = קובץ אוטומטי מהיסטוריית ספקים",
   import_importing: "מייבא…",
   import_done_title: "הייבוא הושלם!",
@@ -1995,7 +2027,7 @@ const he: Translations = {
   debts_balance: "יתרה",
   debts_monthly_payment: "תשלום חודשי",
   debts_monthly_payment_hint:
-    "אם מוגדר, נוצר או מתעדכן תשלום קבוע אוטומטית.",
+    "אם מוגדר, נוצר או מתעדכן תשלום קבוע אוטומטית. בכל חודש היתרה יורדת בסכום התשלום (אחרי ריבית).",
   debts_monthly_badge: "תשלום חודשי",
   debts_interest_rate: "ריבית שנתית",
   debts_interest_rate_hint: "השאירו ריק אם אין ריבית על החוב.",
@@ -2078,6 +2110,7 @@ const he: Translations = {
   debts_mark_open: "פתח מחדש",
   debts_celebration_title: "החוב נסגר!",
   debts_recurring_synced: "התשלום החודשי סונכרן לקבועים",
+  debts_balance_updated: "עודכנו יתרות עבור {n} חובות אחרי התשלומים החודשיים",
   debts_load_error: "לא ניתן לטעון חובות",
   debts_loading: "טוען חובות…",
 
@@ -2323,23 +2356,24 @@ const he: Translations = {
   guide_looks_good: "נראה טוב",
   guide_looks_good_done: "הקטגוריות אושרו",
   guide_cta: "עבור",
-  guide_setup_categories_title: "סקור את הקטגוריות",
+  guide_email_cta: "פתח באתר",
+  guide_setup_categories_title: "חסרות קטגוריות מעודכנות",
   guide_setup_categories_reason: "אשר או התאם את ברירת המחדל כדי שהתקציב יתאים להוצאות שלך.",
-  guide_setup_import_title: "ייבא 3 חודשי היסטוריה",
-  guide_setup_import_reason: "כמה חודשי עסקאות הופכים תקציבים ותובנות לאמינים.",
-  guide_setup_recurring_title: "הוסף הוצאות קבועות",
+  guide_setup_import_title: "חסרה היסטוריית עסקאות",
+  guide_setup_import_reason: "ייבא כ־3 חודשי עסקאות כדי שהתקציבים והתובנות יהיו אמינים.",
+  guide_setup_recurring_title: "חסרות הוצאות קבועות",
   guide_setup_recurring_reason: "שכירות, מנויים והוצאות קבועות צריכות להופיע כאן.",
-  guide_setup_budget_current_title: "הגדר תקציב לחודש הנוכחי",
+  guide_setup_budget_current_title: "חסר תקציב לחודש הנוכחי",
   guide_setup_budget_current_reason: "שמור תקציב שנכנס במסגרת ההכנסה החודשית — ההוצאות לא צריכות לעלות על ההכנסה.",
-  guide_setup_budget_next_title: "הגדר תקציב לחודש הבא",
+  guide_setup_budget_next_title: "חסר תקציב לחודש הבא",
   guide_setup_budget_next_reason: "תכנן את החודש הבא במסגרת ההכנסה לפני שהוא מתחיל.",
-  guide_habit_weekly_activity_title: "רשום או סנכרן השבוע",
-  guide_habit_weekly_activity_reason: "שמור על הספרים מעודכנים — הוסף הוצאות או הרץ סנכרון לפחות פעם בשבוע.",
-  guide_habit_budget_current_title: "הגדר תקציב לחודש הנוכחי",
+  guide_habit_weekly_activity_title: "פעולות פיננסיות חסרות",
+  guide_habit_weekly_activity_reason: "לא נרשמו הוצאות או סנכרון בנק השבוע — הוסף פעילות או הרץ סנכרון.",
+  guide_habit_budget_current_title: "חסר תקציב לחודש הנוכחי",
   guide_habit_budget_current_reason: "תקציב החודש חסר או גבוה מההכנסה.",
-  guide_habit_budget_next_title: "הגדר תקציב לחודש הבא",
+  guide_habit_budget_next_title: "חסר מידע לחודש הבא",
   guide_habit_budget_next_reason: "סוף החודש קרוב ותקציב החודש הבא חסר או גבוה מההכנסה.",
-  guide_habit_budget_mismatch_title: "עדכן תקציבים שחרגו",
+  guide_habit_budget_mismatch_title: "התקציב לא תואם להוצאות",
   guide_habit_budget_mismatch_reason: "{count} קטגוריות חורגות מהתקציב או מתחת להוצאות הקבועות.",
   guide_habit_overdue_tasks_title: "משימות חיסכון באיחור",
   guide_habit_overdue_tasks_reason: "יש לך {count} משימות פתוחות שעברו את תאריך היעד.",

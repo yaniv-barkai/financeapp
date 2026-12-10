@@ -3,9 +3,12 @@ import { describe, it } from "node:test";
 import { Timestamp } from "firebase/firestore";
 import {
   buildSoftSourceKey,
+  buildDuplicateMatchKey,
   buildImportSourceKey,
   tagsFingerprint,
   markDuplicateRows,
+  markKnownRows,
+  collectSoftKeyHits,
   countExistingSoftKeys,
   softKeyFromTransaction,
 } from "./source-key";
@@ -58,6 +61,21 @@ describe("buildSoftSourceKey", () => {
   });
 });
 
+describe("buildDuplicateMatchKey", () => {
+  it("ignores tags", () => {
+    const d = new Date("2026-03-15T12:00:00.000Z");
+    assert.equal(
+      buildDuplicateMatchKey(d, 19.9, "פינק מרקט"),
+      "2026-03-15:19.90:פינק מרקט"
+    );
+    assert.equal(
+      buildDuplicateMatchKey(d, 19.9, "פינק מרקט"),
+      buildSoftSourceKey(d, 19.9, "פינק מרקט", ["card-3045"])
+        .replace(/:tags:[^:]+/, "")
+    );
+  });
+});
+
 describe("buildImportSourceKey", () => {
   it("prefixes source", () => {
     const d = new Date("2026-03-15T12:00:00.000Z");
@@ -69,21 +87,30 @@ describe("buildImportSourceKey", () => {
 });
 
 describe("softKeyFromTransaction", () => {
-  it("includes tags from the transaction", () => {
+  it("ignores tags when matching existing txs", () => {
     const soft = softKeyFromTransaction({
       date: Timestamp.fromDate(new Date("2026-03-15T12:00:00.000Z")),
       amount: 50,
       merchantNormalized: "cafe",
       tags: ["card-1234"],
     });
-    assert.equal(soft, "2026-03-15:50.00:cafe:tags:card-1234");
+    assert.equal(soft, "2026-03-15:50.00:cafe");
+  });
+
+  it("strips tags from stored sourceKey fallback", () => {
+    const soft = softKeyFromTransaction({
+      date: Timestamp.fromDate(new Date("2026-03-15T12:00:00.000Z")),
+      amount: 50,
+      sourceKey: "max:2026-03-15:50.00:cafe:tags:abc",
+    });
+    assert.equal(soft, "2026-03-15:50.00:cafe");
   });
 });
 
 describe("markDuplicateRows", () => {
   const day = new Date("2026-03-15T12:00:00.000Z");
 
-  it("marks exact matches as duplicates and skips them", () => {
+  it("marks matches as duplicates even when tags differ", () => {
     const existing = countExistingSoftKeys([
       {
         id: "tx1",
@@ -92,7 +119,7 @@ describe("markDuplicateRows", () => {
         categoryId: "c",
         merchantNormalized: "shop",
         date: Timestamp.fromDate(day),
-        tags: ["card-1"],
+        tags: [],
         createdAt: Timestamp.now(),
       } as Transaction,
     ]);
@@ -111,7 +138,7 @@ describe("markDuplicateRows", () => {
           date: day,
           amount: 100,
           merchantNormalized: "shop",
-          tags: [], // different tags → not a duplicate
+          tags: [],
         }),
         row({
           id: "r3",
@@ -124,6 +151,7 @@ describe("markDuplicateRows", () => {
       existing
     );
 
+    // One existing "shop"/100 → first file row consumes it; second stays new
     assert.equal(rows[0].isDuplicate, true);
     assert.equal(rows[0].skip, true);
     assert.ok(rows[0].sourceKey?.startsWith("csv:"));
@@ -168,5 +196,78 @@ describe("markDuplicateRows", () => {
     );
     assert.equal(rows.every((r) => !r.isDuplicate), true);
     assert.equal(rows.every((r) => r.sourceKey), true);
+  });
+});
+
+describe("collectSoftKeyHits + markKnownRows", () => {
+  const day = new Date("2026-03-15T12:00:00.000Z");
+
+  function tx(partial: Partial<Transaction> & Pick<Transaction, "id" | "amount" | "merchantNormalized">): Transaction {
+    return {
+      type: "expense",
+      categoryId: "c",
+      date: Timestamp.fromDate(day),
+      tags: [],
+      createdAt: Timestamp.now(),
+      ...partial,
+    } as Transaction;
+  }
+
+  it("marks expenses that live in another book", () => {
+    const txsByBook = new Map([
+      ["book-a", [] as Transaction[]],
+      [
+        "book-b",
+        [tx({ id: "1", amount: 40, merchantNormalized: "refund-shop" })],
+      ],
+    ]);
+    const hits = collectSoftKeyHits("book-a", txsByBook, []);
+    const rows = markKnownRows(
+      [
+        row({
+          id: "r1",
+          bookId: "book-a",
+          date: day,
+          amount: 40,
+          merchantNormalized: "refund-shop",
+        }),
+      ],
+      hits
+    );
+    assert.equal(rows[0].isDuplicate, true);
+    assert.equal(rows[0].skipReason, "other_book");
+    assert.equal(rows[0].matchedBookId, "book-b");
+  });
+
+  it("marks previously deleted expenses", () => {
+    const soft = buildDuplicateMatchKey(day, 19.9, "פינק מרקט");
+    const hits = collectSoftKeyHits("book-a", new Map([["book-a", []]]), [soft]);
+    const rows = markKnownRows(
+      [
+        row({
+          id: "r1",
+          date: day,
+          amount: 19.9,
+          merchantNormalized: "פינק מרקט",
+        }),
+      ],
+      hits
+    );
+    assert.equal(rows[0].isDuplicate, true);
+    assert.equal(rows[0].skipReason, "deleted");
+  });
+
+  it("prefers same-book match over deleted when both exist", () => {
+    const soft = buildDuplicateMatchKey(day, 10, "cafe");
+    const txsByBook = new Map([
+      ["book-a", [tx({ id: "1", amount: 10, merchantNormalized: "cafe" })]],
+    ]);
+    const hits = collectSoftKeyHits("book-a", txsByBook, [soft]);
+    const rows = markKnownRows(
+      [row({ id: "r1", date: day, amount: 10, merchantNormalized: "cafe" })],
+      hits
+    );
+    assert.equal(rows[0].skipReason, "duplicate");
+    assert.equal(rows[0].matchedBookId, "book-a");
   });
 });

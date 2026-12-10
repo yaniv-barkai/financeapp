@@ -37,6 +37,11 @@ export interface MonthlyBudget {
   amounts: Record<string, number>;
   /** Income categoryId → planned income for that month */
   incomeAmounts?: Record<string, number>;
+  /**
+   * debtId → planned monthly debt payment for that month.
+   * Present (even as `{}`) means debt payments are counted separately from category budgets.
+   */
+  debtAmounts?: Record<string, number>;
   /** Planned monthly income total (sum of incomeAmounts when present; readers fall back to recurring). */
   income?: number;
   updatedAt?: Timestamp;
@@ -159,6 +164,11 @@ export interface Debt {
   note?: string;
   /** Optional pay-by date "YYYY-MM-DD" (fines, family loans); "" or missing = none */
   dueDate?: string;
+  /**
+   * YYYY-MM of the last month whose interest + monthly payment are already
+   * reflected in `balance`. Missing = not yet migrated (stamped on first catch-up).
+   */
+  balanceAsOf?: string;
   status: DebtStatus;
   createdAt: Timestamp;
 }
@@ -261,6 +271,9 @@ export interface CsvRow {
   rawRow: Record<string, string>;
 }
 
+/** Why import auto-skipped a row (date + amount + merchant already known). */
+export type ImportSkipReason = "duplicate" | "other_book" | "deleted";
+
 export interface ImportRow {
   id: string;
   date: Date;
@@ -272,8 +285,12 @@ export interface ImportRow {
   suggestedCategoryId?: string;
   bookId: string;
   skip: boolean;
-  /** True when this row matches an existing transaction in the book. */
+  /** True when this row matches an existing / deleted / other-book expense. */
   isDuplicate?: boolean;
+  /** Why the row was auto-skipped; unset when not a known match. */
+  skipReason?: ImportSkipReason;
+  /** Book that already holds this expense (same or other). */
+  matchedBookId?: string;
   /** Fingerprint written to Transaction.sourceKey on import. */
   sourceKey?: string;
   tags: string[];

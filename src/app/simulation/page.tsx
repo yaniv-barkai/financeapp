@@ -9,7 +9,9 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useRequireAuth } from "@/lib/hooks/useRequireAuth";
@@ -17,13 +19,14 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { useAppStore } from "@/lib/store";
 import { useLocale } from "@/components/providers/LocaleProvider";
 import { useConfirm } from "@/components/providers/ConfirmProvider";
+import { getIdToken } from "@/lib/auth-token";
 import {
   getSimulation,
   saveSimulation,
 } from "@/lib/firestore/simulations";
 import { getRecurring, toMonthlyRecurringAmount } from "@/lib/firestore/recurring";
 import { getTransactionsByMonth } from "@/lib/firestore/transactions";
-import { getDebts } from "@/lib/firestore/debts";
+import { catchUpAndGetDebts } from "@/lib/firestore/debts";
 import { isAutoDebtRecurring } from "@/lib/debt-recurring";
 import { sortDebtsByPayoffOrder } from "@/lib/snowball";
 import {
@@ -105,6 +108,16 @@ function debtAmountInputs(
   return next;
 }
 
+interface SuggestItem {
+  catId: string;
+  name: string;
+  currentBudget: number;
+  suggestedBudget: number;
+  /** Positive = add budget, negative = free up budget */
+  delta: number;
+  reason: string;
+}
+
 export default function SimulationPage() {
   const { loading: authLoading } = useRequireAuth();
   const { user } = useAuth();
@@ -129,6 +142,9 @@ export default function SimulationPage() {
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<TransactionType>("expense");
   const [tab, setTab] = useState<"budget" | "payoff">("budget");
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestions, setSuggestions] = useState<SuggestItem[] | null>(null);
+  const [suggestSummary, setSuggestSummary] = useState("");
 
   const incomeCategories = useMemo(
     () => categories.filter((c) => c.type === "income").sort((a, b) => a.order - b.order),
@@ -170,12 +186,13 @@ export default function SimulationPage() {
       const { start: historyStart } = getMonthRange(historyStartKey);
       const { end: prevEnd } = getMonthRange(prevKey);
 
-      const [sim, recurrings, historyTxs, allDebts] = await Promise.all([
+      const [sim, recurrings, historyTxs, catchUp] = await Promise.all([
         getSimulation(user.uid, activeBookId),
         getRecurring(user.uid, activeBookId),
         getTransactionsByMonth(user.uid, activeBookId, historyStart, prevEnd),
-        getDebts(user.uid, activeBookId),
+        catchUpAndGetDebts(user.uid, activeBookId, categories),
       ]);
+      const allDebts = catchUp.debts;
 
       const openDebts = sortDebtsByPayoffOrder(
         allDebts.filter((d) => d.status === "open" && d.balance > 0)
@@ -349,6 +366,115 @@ export default function SimulationPage() {
     setDebtAmounts(debtAmountInputs(debts));
     setWhatIfCategories([]);
     setWhatIfAmounts({});
+  };
+
+  const totalExpenseSim = sumRecord(expenseIds, parsedAmounts);
+
+  const handleSuggest = async () => {
+    if (!user || !activeBookId) return;
+    setSuggesting(true);
+    try {
+      const idToken = await getIdToken();
+      if (!idToken) {
+        toast.error(t.monthly_budget_suggest_error);
+        return;
+      }
+
+      const monthKey = activeMonth || getMonthKey(new Date());
+      const seenCat = new Set<string>();
+      const payload = {
+        monthKey,
+        currency,
+        locale,
+        monthlyIncome: simIncome,
+        categories: expenseCategories.flatMap((cat) => {
+          if (seenCat.has(cat.id)) return [];
+          seenCat.add(cat.id);
+          // Debt payments have their own rows — don't treat last month's debt spend as a category need.
+          const prevMonthSpent = debtCategoryIds.includes(cat.id)
+            ? 0
+            : (prevByCat[cat.id] ?? 0);
+          return [
+            {
+              id: cat.id,
+              name: getCategoryDisplayName(cat, locale),
+              budget: parsedAmounts[cat.id] ?? 0,
+              spent: 0,
+              recurring: recurringByCat[cat.id] ?? 0,
+              prevMonthSpent,
+            },
+          ];
+        }),
+      };
+
+      const res = await fetch("/api/budget-suggest", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        toast.error(t.monthly_budget_suggest_error);
+        return;
+      }
+
+      const data = (await res.json()) as {
+        summary: string;
+        suggestions: SuggestItem[];
+      };
+      setSuggestSummary(data.summary ?? "");
+      const byCat = new Map<string, SuggestItem>();
+      for (const s of data.suggestions ?? []) {
+        if (!s?.catId) continue;
+        byCat.set(s.catId, {
+          ...s,
+          suggestedBudget: Math.round(s.suggestedBudget),
+          delta: Math.round(s.suggestedBudget - s.currentBudget),
+        });
+      }
+      setSuggestions([...byCat.values()].sort((a, b) => b.delta - a.delta));
+    } catch {
+      toast.error(t.monthly_budget_suggest_error);
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
+  const applySuggestions = () => {
+    if (!suggestions?.length) return;
+    setAmounts((prev) => {
+      const next = { ...prev };
+      for (const s of suggestions) {
+        next[s.catId] =
+          s.suggestedBudget > 0 ? String(Math.round(s.suggestedBudget)) : "";
+      }
+      return next;
+    });
+    setSuggestions(null);
+    toast.success(t.monthly_budget_suggest_applied);
+  };
+
+  const removeSuggestion = (catId: string) => {
+    setSuggestions((prev) => (prev ? prev.filter((s) => s.catId !== catId) : prev));
+  };
+
+  const updateSuggestionAmount = (catId: string, raw: string) => {
+    setSuggestions((prev) => {
+      if (!prev) return prev;
+      return prev.map((s) => {
+        if (s.catId !== catId) return s;
+        const n = parseFloat(raw);
+        const suggestedBudget = !isNaN(n) && n >= 0 ? Math.round(n) : 0;
+        return {
+          ...s,
+          suggestedBudget,
+          delta: suggestedBudget - s.currentBudget,
+        };
+      });
+    });
   };
 
   const handleAddWhatIf = () => {
@@ -624,6 +750,15 @@ export default function SimulationPage() {
               <Eraser className="h-4 w-4 me-1" />
               {t.simulation_reset}
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleSuggest()}
+              disabled={suggesting || loading || totalExpenseSim <= 0}
+            >
+              <Sparkles className="h-4 w-4 me-1" />
+              {suggesting ? t.monthly_budget_suggesting : t.monthly_budget_suggest}
+            </Button>
             <Button type="button" onClick={() => void handleSave()} disabled={saving || loading}>
               <Save className="h-4 w-4 me-1" />
               {saving ? t.simulation_saving : t.simulation_save}
@@ -765,6 +900,89 @@ export default function SimulationPage() {
             </Button>
             <Button type="button" onClick={handleAddWhatIf} disabled={!newName.trim()}>
               {t.simulation_add}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!suggestions} onOpenChange={(o) => !o && setSuggestions(null)}>
+        <DialogContent className="sm:max-w-md" dir={isRtl ? "rtl" : "ltr"}>
+          <DialogHeader>
+            <DialogTitle className={align}>{t.monthly_budget_suggest_title}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto">
+            {suggestSummary && (
+              <p className={cn("text-sm text-muted-foreground", align)}>
+                {suggestSummary}
+              </p>
+            )}
+            {(suggestions ?? []).map((s) => (
+              <div
+                key={s.catId}
+                className={cn("rounded-lg border p-3 space-y-2", align)}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-medium text-sm min-w-0">{s.name}</div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 flex-shrink-0 text-muted-foreground hover:text-destructive"
+                    onClick={() => removeSuggestion(s.catId)}
+                    title={t.monthly_budget_suggest_remove}
+                    aria-label={t.monthly_budget_suggest_remove}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs tabular-nums text-muted-foreground" dir="ltr">
+                    {formatCurrency(s.currentBudget, currency)} →
+                  </span>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="10"
+                    inputMode="decimal"
+                    className="h-8 w-[110px] text-sm tabular-nums"
+                    value={s.suggestedBudget || ""}
+                    onChange={(e) => updateSuggestionAmount(s.catId, e.target.value)}
+                    aria-label={t.monthly_budget_suggest_amount}
+                    dir="ltr"
+                  />
+                  {s.delta !== 0 && (
+                    <span
+                      className={cn(
+                        "text-xs tabular-nums",
+                        s.delta > 0 ? "text-green-600" : "text-amber-600"
+                      )}
+                      dir="ltr"
+                    >
+                      ({s.delta > 0 ? "+" : "−"}
+                      {formatCurrency(Math.abs(s.delta), currency)})
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">{s.reason}</p>
+              </div>
+            ))}
+            {!suggestions?.length && (
+              <p className={cn("text-sm text-muted-foreground", align)}>
+                {t.monthly_budget_suggest_empty}
+              </p>
+            )}
+          </div>
+          <DialogFooter className="flex-col sm:flex-row gap-2 sm:items-center">
+            {!!suggestions?.length && (
+              <span className={cn("text-xs text-muted-foreground me-auto", align)}>
+                {t.monthly_budget_suggest_kept.replace("{count}", String(suggestions.length))}
+              </span>
+            )}
+            <Button variant="outline" onClick={() => setSuggestions(null)}>
+              {t.categories_cancel}
+            </Button>
+            <Button onClick={applySuggestions} disabled={!suggestions?.length}>
+              {t.monthly_budget_suggest_apply}
             </Button>
           </DialogFooter>
         </DialogContent>

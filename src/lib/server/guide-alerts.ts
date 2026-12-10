@@ -11,6 +11,7 @@ import {
 } from "@/lib/guide/evaluate";
 import { guideItemReason, guideItemTitle } from "@/lib/guide/copy";
 import { translations, Locale } from "@/lib/i18n";
+import { appPath } from "@/lib/server/app-url";
 import {
   Category,
   GuideItem,
@@ -279,26 +280,23 @@ export async function buildGuideEmailDigest(
   const locale: Locale = settings.locale === "he" ? "he" : "en";
   const t = translations[locale];
   const rtl = locale === "he";
-  const appUrl =
-    process.env.VERCEL_APP_URL?.replace(/\/$/, "") ||
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
-    undefined;
+  const align = rtl ? "right" : "left";
 
   const allItems = sections.flatMap((s) => s.items);
   const primary = allItems[0];
   const subject =
     locale === "he"
-      ? `תזכורת פיננסית: ${guideItemTitle(t, primary)}`
-      : `Finance reminder: ${guideItemTitle(t, primary)}`;
+      ? `תזכורת: ${guideItemTitle(t, primary)}`
+      : `Reminder: ${guideItemTitle(t, primary)}`;
 
   const rowsHtml = allItems
     .map((item) => {
-      const href = appUrl ? `${appUrl}${item.href}` : item.href;
+      const href = appPath(item.href);
       return `<tr>
-        <td style="padding:12px 0;border-bottom:1px solid #e5e7eb;">
-          <div style="font-weight:600;margin-bottom:4px;">${escapeHtml(guideItemTitle(t, item))}</div>
-          <div style="color:#6b7280;font-size:14px;margin-bottom:8px;">${escapeHtml(guideItemReason(t, item))}</div>
-          <a href="${escapeHtml(href)}" style="color:#2563eb;font-size:14px;">${escapeHtml(t.guide_cta)}</a>
+        <td style="padding:16px 0;border-bottom:1px solid #e5e7eb;text-align:${align};">
+          <div style="font-weight:600;font-size:15px;margin-bottom:4px;color:#111827;">${escapeHtml(guideItemTitle(t, item))}</div>
+          <div style="color:#6b7280;font-size:14px;line-height:1.5;margin-bottom:12px;">${escapeHtml(guideItemReason(t, item))}</div>
+          <a href="${escapeHtml(href)}" style="display:inline-block;padding:8px 14px;background:#111827;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600;">${escapeHtml(t.guide_email_cta)}</a>
         </td>
       </tr>`;
     })
@@ -306,14 +304,17 @@ export async function buildGuideEmailDigest(
 
   const html = `<!DOCTYPE html>
 <html lang="${locale}" dir="${rtl ? "rtl" : "ltr"}">
-<body style="font-family:system-ui,-apple-system,sans-serif;background:#f9fafb;padding:24px;margin:0;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#fff;border-radius:12px;padding:24px;border:1px solid #e5e7eb;">
-    <tr><td>
-      <h1 style="font-size:18px;margin:0 0 8px;">${escapeHtml(t.guide_bell_title)}</h1>
-      <p style="color:#6b7280;font-size:14px;margin:0 0 16px;">${escapeHtml(
+<body style="font-family:system-ui,-apple-system,sans-serif;background:#f3f4f6;padding:24px;margin:0;" dir="${rtl ? "rtl" : "ltr"}">
+  <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#fff;border-radius:12px;border:1px solid #e5e7eb;overflow:hidden;">
+    <tr><td style="padding:20px 24px;background:#111827;color:#fff;text-align:${align};">
+      <div style="font-size:12px;opacity:.7;">${escapeHtml(t.guide_bell_title)}</div>
+      <div style="font-size:18px;font-weight:700;margin-top:4px;">${escapeHtml(guideItemTitle(t, primary))}</div>
+    </td></tr>
+    <tr><td style="padding:8px 24px 20px;text-align:${align};">
+      <p style="color:#6b7280;font-size:14px;margin:16px 0 8px;">${escapeHtml(
         locale === "he"
-          ? "כמה צעדים ישאירו אותך על המסלול."
-          : "A few steps will keep you on track."
+          ? "יש כמה דברים שדורשים פעולה באתר:"
+          : "A few items need action in the app:"
       )}</p>
       <table width="100%" cellpadding="0" cellspacing="0">${rowsHtml}</table>
     </td></tr>

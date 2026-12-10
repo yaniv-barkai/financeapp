@@ -231,6 +231,7 @@ export async function loadDebts(uid: string, bookId: string): Promise<Debt[]> {
       categoryId: data.categoryId as string | undefined,
       note: data.note as string | undefined,
       dueDate: (data.dueDate as string) || undefined,
+      balanceAsOf: (data.balanceAsOf as string) || undefined,
       status: (data.status as Debt["status"]) ?? "open",
       createdAt: data.createdAt,
     } as Debt;

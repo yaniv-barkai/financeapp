@@ -2,6 +2,39 @@
 
 Newest first. Format: `vMAJOR.MINOR` (two-digit minor). See `.cursor/rules/versioning.mdc`.
 
+## v1.18 — 2026-12-01
+
+- Budget alert emails now mirror the home “Monthly Budget” rows (icon, spent/limit, progress bar, left/over) and always link back to the live app.
+- Guide and next-month reminder emails use clearer wording (e.g. “חסר מידע לחודש הבא”, “פעולות פיננסיות חסרות”) with a direct “פתח באתר” button to the relevant page.
+- Home Monthly Budget no longer shows the “carried from last month” overspend amount — only this month’s spent, limit, and left/over.
+
+## v1.17 — 2026-12-01
+
+- Import (and MAX sync) now skips expenses you already moved to another book, and expenses you deleted — they stay off with a badge (“in {book}” / “removed”) instead of coming back as new rows. Turn the switch back on only if you really want them again.
+
+## v1.16 — 2026-11-30
+
+- Import now recognizes expenses that already exist even when the file adds card tags (e.g. last-4). Matching uses date, amount, and merchant, so re-uploads skip known rows (toggle off, faded, “known” badge) instead of offering them as new.
+
+## v1.15 — 2026-11-29
+
+- Open debt balances now go down automatically each month. When you open Debts (or Budget / Simulation), interest is added and then the monthly payment is subtracted — same order as the pay-off plan. If a debt hits zero it is marked paid. Editing a balance yourself sets it as of this month so that month isn’t applied twice.
+
+## v1.14 — 2026-11-29
+
+- Simulation → Budget now has the same “Suggest solution” AI helper as the monthly budget. It reallocates simulated expense amounts across categories using recurring costs and last month’s spending, so you can balance a plan before saving it.
+- Settings → Budget email alerts now has “Send test email” so you can verify Resend delivery to your alert address.
+- Budget alert cron no longer stops for everyone when one account’s email fails (for example an address Resend rejects before a domain is verified). Failures are logged per user.
+
+## v1.13 — 2026-11-29
+
+- MAX credit card sync no longer runs automatically every day. Import when you want (daily or weekly) from Settings → MAX Sync → “Run sync manually”, or from the GitHub Actions workflow. The sync scripts and credentials setup are unchanged.
+
+## v1.12 — 2026-11-16
+
+- The monthly budget (Categories / Budget page) now includes open debt payments. Under Expenses there's a "Debt payments" list (same idea as Simulation), pre-filled from each debt's monthly payment. Those amounts are part of Budgeted and Left, so what's left after income is accurate.
+- Debt auto-payments are no longer double-counted: their recurring amounts stay out of the category "Recurring" column and are pulled out of older category budgets the first time you open a month that didn't have separate debt rows yet. Save the month to keep that split. "Copy from simulation" also copies debt payment amounts.
+
 ## v1.11 — 2026-10-11
 
 - AI assistants with a Read + Write token can now fix a category: rename it, change its English name, emoji or color. Renaming to a name that another category of the same type already has is blocked.

@@ -34,6 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { AiAssistantsCard } from "@/components/settings/AiAssistantsCard";
 import type { AlertSettings, MaxSyncSettings } from "@/lib/types";
 import { useConfirm } from "@/components/providers/ConfirmProvider";
+import { getIdToken } from "@/lib/auth-token";
 import { toast } from "sonner";
 
 const CURRENCIES = ["USD", "EUR", "GBP", "ILS", "JPY", "CAD", "AUD", "CHF", "CNY", "INR"];
@@ -61,6 +62,7 @@ export default function SettingsPage() {
   const [guideEmailEnabled, setGuideEmailEnabled] = useState(true);
   const [alertEmail, setAlertEmail] = useState("");
   const [alertsSaving, setAlertsSaving] = useState(false);
+  const [alertsTesting, setAlertsTesting] = useState(false);
 
   const githubRepo = process.env.NEXT_PUBLIC_GITHUB_REPO;
   const workflowUrl = githubRepo
@@ -96,6 +98,40 @@ export default function SettingsPage() {
       toast.success(t.settings_alerts_saved);
     } finally {
       setAlertsSaving(false);
+    }
+  };
+
+  const handleTestAlertEmail = async () => {
+    if (!user) return;
+    setAlertsTesting(true);
+    const loadingId = toast.loading(t.settings_alerts_testing);
+    try {
+      // Persist current fields first so the test uses the address shown in the form
+      const alertSettings: AlertSettings = {
+        emailEnabled: alertEmailEnabled,
+        guideEmailEnabled,
+        thresholds: [80, 100],
+        ...(alertEmail.trim() ? { alertEmail: alertEmail.trim() } : {}),
+      };
+      await setUserSettings(user.uid, { alertSettings });
+
+      const idToken = await getIdToken();
+      if (!idToken) throw new Error("Not signed in");
+      const res = await fetch("/api/alerts/test-email", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await res.json()) as { ok?: boolean; to?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || t.settings_alerts_test_fail);
+      toast.success(
+        t.settings_alerts_test_ok.replace("{email}", data.to || alertEmail || user.email || ""),
+        { id: loadingId }
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : t.settings_alerts_test_fail;
+      toast.error(message, { id: loadingId });
+    } finally {
+      setAlertsTesting(false);
     }
   };
 
@@ -396,9 +432,19 @@ export default function SettingsPage() {
               onChange={(e) => setAlertEmail(e.target.value)}
             />
           </div>
-          <Button size="sm" onClick={handleSaveAlerts} disabled={alertsSaving}>
-            {alertsSaving ? t.settings_saving : t.settings_save}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={handleSaveAlerts} disabled={alertsSaving || alertsTesting}>
+              {alertsSaving ? t.settings_saving : t.settings_save}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleTestAlertEmail}
+              disabled={alertsSaving || alertsTesting || !alertEmailEnabled}
+            >
+              {alertsTesting ? t.settings_alerts_testing : t.settings_alerts_test}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

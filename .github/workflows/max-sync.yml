@@ -1,8 +1,8 @@
 name: MAX Sync
 
+# Automatic daily sync disabled — run manually when you want an update
+# (Settings → MAX Sync → "Run sync manually", or Actions → MAX Sync → Run workflow).
 on:
-  schedule:
-    - cron: "0 4 * * *"
   workflow_dispatch:
 
 jobs:

@@ -12,14 +12,20 @@ import { parseXlsxArrayBuffer } from "@/lib/import/xlsx";
 import { extractCcWorkbook } from "@/lib/import/extractors";
 import { resolvePendingTagNames } from "@/lib/import/ensure-tags";
 import { batchImportTransactions, getTransactionsByMonth } from "@/lib/firestore/transactions";
+import {
+  clearImportSuppressions,
+  getImportSuppressionsByDayRange,
+} from "@/lib/firestore/import-suppressions";
 import { getMerchants } from "@/lib/firestore/merchants";
 import {
+  buildDuplicateMatchKey,
   buildImportSourceKey,
-  countExistingSoftKeys,
+  collectSoftKeyHits,
   importDateRange,
-  markDuplicateRows,
+  israelCalendarDay,
+  markKnownRows,
 } from "@/lib/import/source-key";
-import { ImportRow } from "@/lib/types";
+import { ImportRow, Transaction } from "@/lib/types";
 import { CategoryPicker } from "@/components/transactions/CategoryPicker";
 import { TagPicker } from "@/components/transactions/TagPicker";
 import { Button } from "@/components/ui/button";
@@ -88,17 +94,17 @@ export default function ImportPage() {
     return mem;
   }, [merchants]);
 
-  /** Mark rows that exactly match existing txs (date + amount + merchant + tags). */
+  /** Skip rows that match live txs (any book) or previously deleted expenses. */
   const applyDuplicateDetection = async (
     built: ImportRow[],
     source: "csv" | "max" = "csv"
   ): Promise<ImportRow[]> => {
     if (!user || built.length === 0) {
-      return markDuplicateRows(built, new Map(), source);
+      return markKnownRows(built, new Map(), source);
     }
 
     const range = importDateRange(built);
-    if (!range) return markDuplicateRows(built, new Map(), source);
+    if (!range) return markKnownRows(built, new Map(), source);
 
     const byBook = new Map<string, ImportRow[]>();
     for (const r of built) {
@@ -107,29 +113,52 @@ export default function ImportPage() {
       byBook.get(bid)!.push(r);
     }
 
+    const bookIds = [
+      ...new Set([
+        ...books.map((b) => b.id),
+        ...[...byBook.keys()].filter(Boolean),
+      ]),
+    ];
+
+    let txsByBook = new Map<string, Transaction[]>();
+    let suppressedSoftKeys = new Set<string>();
+    try {
+      const [txLists, suppressions] = await Promise.all([
+        Promise.all(
+          bookIds.map(async (bookId) => {
+            const txs = await getTransactionsByMonth(
+              user.uid,
+              bookId,
+              range.start,
+              range.end
+            );
+            return [bookId, txs] as const;
+          })
+        ),
+        getImportSuppressionsByDayRange(
+          user.uid,
+          israelCalendarDay(range.start),
+          israelCalendarDay(range.end)
+        ),
+      ]);
+      txsByBook = new Map(txLists);
+      suppressedSoftKeys = new Set(suppressions.map((s) => s.softKey));
+    } catch {
+      toast.error(t.import_duplicate_check_failed);
+      return markKnownRows(built, new Map(), source);
+    }
+
     const markedById = new Map<string, ImportRow>();
     for (const [bookId, bookRows] of byBook) {
       if (!bookId) {
-        for (const r of markDuplicateRows(bookRows, new Map(), source)) {
+        for (const r of markKnownRows(bookRows, new Map(), source)) {
           markedById.set(r.id, r);
         }
         continue;
       }
-      try {
-        const existing = await getTransactionsByMonth(
-          user.uid,
-          bookId,
-          range.start,
-          range.end
-        );
-        const counts = countExistingSoftKeys(existing);
-        for (const r of markDuplicateRows(bookRows, counts, source)) {
-          markedById.set(r.id, r);
-        }
-      } catch {
-        for (const r of markDuplicateRows(bookRows, new Map(), source)) {
-          markedById.set(r.id, r);
-        }
+      const hits = collectSoftKeyHits(bookId, txsByBook, suppressedSoftKeys);
+      for (const r of markKnownRows(bookRows, hits, source)) {
+        markedById.set(r.id, r);
       }
     }
 
@@ -308,6 +337,16 @@ export default function ImportPage() {
           };
         });
         await batchImportTransactions(user.uid, bookId, txRows, merchantUpdates);
+      }
+
+      // Intentional re-import clears "deleted" suppressions for those fingerprints.
+      const softKeys = readyToImport.map((r) =>
+        buildDuplicateMatchKey(r.date, r.amount, r.merchantNormalized)
+      );
+      try {
+        await clearImportSuppressions(user.uid, softKeys);
+      } catch {
+        // Non-fatal — txs were already written.
       }
 
       // Mark rows as imported
@@ -647,7 +686,9 @@ export default function ImportPage() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {rows.map((row) => (
+                {rows.map((row) => {
+                  const rowDisabled = !!row.imported || !!row.skip;
+                  return (
                   <tr
                     key={row.id}
                     className={`${
@@ -682,7 +723,15 @@ export default function ImportPage() {
                         )}
                         {row.isDuplicate && !row.imported && (
                           <span className="ms-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-                            {t.import_duplicate_badge}
+                            {row.skipReason === "deleted"
+                              ? t.import_deleted_badge
+                              : row.skipReason === "other_book"
+                                ? t.import_other_book_badge.replace(
+                                    "{book}",
+                                    books.find((b) => b.id === row.matchedBookId)?.name ??
+                                      t.import_other_book_fallback
+                                  )
+                                : t.import_duplicate_badge}
                           </span>
                         )}
                       </span>
@@ -691,9 +740,9 @@ export default function ImportPage() {
                       {row.type === "income" ? "+" : "-"}{formatCurrency(row.amount, currency)}
                     </td>
                     <td className="px-3 py-1.5 min-w-[160px]">
-                      {row.imported ? (
+                      {rowDisabled ? (
                         <span className="text-xs text-muted-foreground">
-                          {categories.find((c) => c.id === row.categoryId)?.name ?? row.categoryId}
+                          {categories.find((c) => c.id === row.categoryId)?.name || t.picker_placeholder}
                         </span>
                       ) : (
                         <CategoryPicker
@@ -704,9 +753,9 @@ export default function ImportPage() {
                       )}
                     </td>
                     <td className="px-3 py-1.5 min-w-[200px]">
-                      {row.imported ? (
+                      {rowDisabled ? (
                         <span className="text-xs text-muted-foreground">
-                          {row.tags.map((id) => tags.find((tg) => tg.id === id)?.name).filter(Boolean).join(", ")}
+                          {row.tags.map((id) => tags.find((tg) => tg.id === id)?.name).filter(Boolean).join(", ") || "—"}
                         </span>
                       ) : (
                         <TagPicker
@@ -717,7 +766,7 @@ export default function ImportPage() {
                     </td>
                     {books.length > 1 && (
                       <td className="px-3 py-1.5 min-w-[130px]">
-                        {row.imported ? (
+                        {rowDisabled ? (
                           <span className="text-xs text-muted-foreground">
                             {books.find((b) => b.id === row.bookId)?.name}
                           </span>
@@ -739,7 +788,8 @@ export default function ImportPage() {
                       </td>
                     )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -1,6 +1,6 @@
 import { Timestamp } from "firebase-admin/firestore";
 import { getDb } from "./firebase.js";
-import { buildSourceKey, normalizeMerchant } from "./utils.js";
+import { buildSourceKey, israelCalendarDay, normalizeMerchant } from "./utils.js";
 
 export interface ScrapedRow {
   date: Date;
@@ -44,36 +44,73 @@ export async function loadMerchantMemory(
   return map;
 }
 
+function addKnownKey(keys: Set<string>, key: string) {
+  keys.add(key);
+  // Soft form (no source prefix) so suppressions / other-book csv keys match MAX rows.
+  const soft = key.replace(/^(max|csv|isracard):/, "");
+  if (soft !== key) keys.add(soft);
+  keys.add(`max:${soft}`);
+}
+
+export async function loadBookIds(uid: string): Promise<string[]> {
+  const snap = await getDb().collection(`users/${uid}/books`).get();
+  return snap.docs.map((d) => d.id);
+}
+
+/**
+ * Known fingerprints across all books + deleted-import suppressions.
+ * Includes soft keys so moved / deleted expenses are not re-synced.
+ */
 export async function loadExistingSourceKeys(
   uid: string,
   bookId: string,
-  start: Date
+  start: Date,
+  end: Date = new Date(),
+  allBookIds?: string[]
 ): Promise<Set<string>> {
-  const snap = await getDb()
-    .collection(`users/${uid}/books/${bookId}/transactions`)
-    .where("date", ">=", Timestamp.fromDate(start))
-    .get();
-
+  const db = getDb();
+  const bookIds = [...new Set([bookId, ...(allBookIds ?? [])])];
   const keys = new Set<string>();
-  for (const doc of snap.docs) {
-    const data = doc.data();
-    if (data.sourceKey) keys.add(data.sourceKey as string);
-    // Rebuild with Israel calendar day so legacy UTC-day keys still dedup
-    // against new scrapes (same local day, different UTC midnight shapes).
-    const date = data.date?.toDate?.() as Date | undefined;
-    const amount = data.amount as number | undefined;
-    const merchant = data.merchantNormalized as string | undefined;
-    const installments = data.installments as
-      | { number: number; total: number }
-      | undefined;
-    if (date && amount != null && merchant) {
-      keys.add(buildSourceKey(date, amount, merchant, installments));
-      // Legacy keys (pre-installment suffix) still block re-import.
-      if (installments) {
-        keys.add(buildSourceKey(date, amount, merchant));
+
+  for (const bid of bookIds) {
+    const snap = await db
+      .collection(`users/${uid}/books/${bid}/transactions`)
+      .where("date", ">=", Timestamp.fromDate(start))
+      .get();
+
+    for (const doc of snap.docs) {
+      const data = doc.data();
+      if (data.sourceKey) addKnownKey(keys, data.sourceKey as string);
+      // Rebuild with Israel calendar day so legacy UTC-day keys still dedup
+      // against new scrapes (same local day, different UTC midnight shapes).
+      const date = data.date?.toDate?.() as Date | undefined;
+      const amount = data.amount as number | undefined;
+      const merchant = data.merchantNormalized as string | undefined;
+      const installments = data.installments as
+        | { number: number; total: number }
+        | undefined;
+      if (date && amount != null && merchant) {
+        addKnownKey(keys, buildSourceKey(date, amount, merchant, installments));
+        // Legacy keys (pre-installment suffix) still block re-import.
+        if (installments) {
+          addKnownKey(keys, buildSourceKey(date, amount, merchant));
+        }
       }
     }
   }
+
+  const startDay = israelCalendarDay(start);
+  const endDay = israelCalendarDay(end);
+  const suppressed = await db
+    .collection(`users/${uid}/importSuppressions`)
+    .where("day", ">=", startDay)
+    .where("day", "<=", endDay)
+    .get();
+  for (const doc of suppressed.docs) {
+    const softKey = doc.data().softKey as string | undefined;
+    if (softKey) addKnownKey(keys, softKey);
+  }
+
   return keys;
 }
 

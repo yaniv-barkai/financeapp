@@ -41,10 +41,12 @@ export async function getMonthlyBudget(
   const data = snap.data();
   const income = parseIncome(data.income);
   const incomeAmounts = data.incomeAmounts as Record<string, number> | undefined;
+  const debtAmounts = data.debtAmounts as Record<string, number> | undefined;
   return {
     monthKey,
     amounts: (data.amounts as Record<string, number>) ?? {},
     ...(incomeAmounts ? { incomeAmounts } : {}),
+    ...(debtAmounts !== undefined ? { debtAmounts: { ...debtAmounts } } : {}),
     ...(income !== undefined ? { income } : {}),
     updatedAt: data.updatedAt as Timestamp | undefined,
     createdAt: data.createdAt as Timestamp | undefined,
@@ -62,19 +64,28 @@ export async function isMonthlyBudgetSet(
 }
 
 /**
- * Save a month's expense budgets and planned income per income category.
+ * Save a month's expense budgets, planned income per income category, and debt payments.
  * `income` is stored as the sum of `incomeAmounts` for readers that only need the total.
+ * `debtAmounts` is always written (even `{}`) so debt rows stay separate from category budgets.
  */
 export async function saveMonthlyBudget(
   uid: string,
   bookId: string,
   monthKey: string,
   amounts: Record<string, number>,
-  incomeAmounts: Record<string, number>
+  incomeAmounts: Record<string, number>,
+  debtAmounts: Record<string, number> = {}
 ): Promise<void> {
   assertOwner(uid);
   const cleaned = cleanAmounts(amounts);
   const incomeCleaned = cleanAmounts(incomeAmounts);
+  // Keep explicit 0s so a cleared debt row stays cleared (same as simulation).
+  const debtCleaned: Record<string, number> = {};
+  for (const [id, amount] of Object.entries(debtAmounts)) {
+    if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) {
+      debtCleaned[id] = Math.round(amount * 100) / 100;
+    }
+  }
   const incomeTotal =
     Math.round(Object.values(incomeCleaned).reduce((s, v) => s + v, 0) * 100) / 100;
   const ref = budgetRef(uid, bookId, monthKey);
@@ -82,6 +93,7 @@ export async function saveMonthlyBudget(
   const data = {
     amounts: cleaned,
     incomeAmounts: incomeCleaned,
+    debtAmounts: debtCleaned,
     income: incomeTotal,
     updatedAt: serverTimestamp(),
     ...(existing.exists() ? {} : { createdAt: serverTimestamp() }),
@@ -121,13 +133,16 @@ export async function getLimitsForMonth(
 function hasBudgetContent(budget: MonthlyBudget): boolean {
   return (
     Object.values(budget.amounts).some((v) => v > 0) ||
-    Object.values(budget.incomeAmounts ?? {}).some((v) => v > 0)
+    Object.values(budget.incomeAmounts ?? {}).some((v) => v > 0) ||
+    Object.values(budget.debtAmounts ?? {}).some((v) => v > 0)
   );
 }
 
 /**
  * Load amounts for the editor: exact month doc, else seed from previous/legacy.
  * `incomeAmounts` is undefined when the source budget predates per-category income.
+ * `debtAmounts` is undefined when the source predates separate debt-payment rows
+ * (editor should seed from open debts and strip debt recurrings out of categories).
  */
 export async function getBudgetEditorSeed(
   uid: string,
@@ -137,6 +152,7 @@ export async function getBudgetEditorSeed(
 ): Promise<{
   amounts: Record<string, number>;
   incomeAmounts?: Record<string, number>;
+  debtAmounts?: Record<string, number>;
   isSet: boolean;
   seededFrom: "month" | "previous" | "legacy" | "none";
 }> {
@@ -145,11 +161,15 @@ export async function getBudgetEditorSeed(
     current &&
     (Object.keys(current.amounts).length > 0 ||
       current.incomeAmounts !== undefined ||
+      current.debtAmounts !== undefined ||
       current.income !== undefined)
   ) {
     return {
       amounts: { ...current.amounts },
       ...(current.incomeAmounts ? { incomeAmounts: { ...current.incomeAmounts } } : {}),
+      ...(current.debtAmounts !== undefined
+        ? { debtAmounts: { ...current.debtAmounts } }
+        : {}),
       isSet: hasBudgetContent(current),
       seededFrom: "month",
     };
@@ -160,6 +180,7 @@ export async function getBudgetEditorSeed(
     return {
       amounts: { ...prev.amounts },
       ...(prev.incomeAmounts ? { incomeAmounts: { ...prev.incomeAmounts } } : {}),
+      ...(prev.debtAmounts !== undefined ? { debtAmounts: { ...prev.debtAmounts } } : {}),
       isSet: false,
       seededFrom: "previous",
     };

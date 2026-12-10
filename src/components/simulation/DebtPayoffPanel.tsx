@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useLocale } from "@/components/providers/LocaleProvider";
 import { useAppStore } from "@/lib/store";
-import { getDebts } from "@/lib/firestore/debts";
+import { catchUpAndGetDebts } from "@/lib/firestore/debts";
 import {
   emptyDebtPlan,
   getDebtPlan,
@@ -78,7 +78,7 @@ type Props = {
 
 export function DebtPayoffPanel({ budgetForDebts }: Props) {
   const { user } = useAuth();
-  const { activeBookId, currency } = useAppStore();
+  const { activeBookId, categories, currency } = useAppStore();
   const { t, locale } = useLocale();
   const isRtl = locale === "he";
   const align = isRtl ? "text-right" : "text-left";
@@ -97,11 +97,11 @@ export function DebtPayoffPanel({ budgetForDebts }: Props) {
     if (!user || !activeBookId) return;
     setLoading(true);
     try {
-      const [d, p] = await Promise.all([
-        getDebts(user.uid, activeBookId),
+      const [catchUp, p] = await Promise.all([
+        catchUpAndGetDebts(user.uid, activeBookId, categories),
         getDebtPlan(user.uid, activeBookId),
       ]);
-      setDebts(d);
+      setDebts(catchUp.debts);
       const planData = p ?? emptyDebtPlan();
       // Prefer the primary surplus field; fall back to the legacy extra field.
       const available =
@@ -121,7 +121,7 @@ export function DebtPayoffPanel({ budgetForDebts }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [user, activeBookId, t.payoff_load_error]);
+  }, [user, activeBookId, categories, t.payoff_load_error]);
 
   useEffect(() => {
     void load();

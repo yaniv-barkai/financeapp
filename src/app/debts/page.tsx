@@ -37,12 +37,13 @@ import { useAppStore } from "@/lib/store";
 import { useLocale } from "@/components/providers/LocaleProvider";
 import { useConfirm } from "@/components/providers/ConfirmProvider";
 import {
-  getDebts,
+  catchUpAndGetDebts,
   addDebt,
   updateDebt,
   deleteDebt,
   setDebtPayoffOrders,
 } from "@/lib/firestore/debts";
+import { balanceAsOfForManualEdit } from "@/lib/debt-balance";
 import { getDebtPlan } from "@/lib/firestore/debt-plan";
 import {
   getAllTransactions,
@@ -204,20 +205,39 @@ export default function DebtsPage() {
     if (!user || !activeBookId) return;
     setLoading(true);
     try {
-      const [d, txs, p] = await Promise.all([
-        getDebts(user.uid, activeBookId),
+      const [catchUp, txs, p] = await Promise.all([
+        catchUpAndGetDebts(user.uid, activeBookId, categories),
         getAllTransactions(user.uid, activeBookId),
         getDebtPlan(user.uid, activeBookId).catch(() => null),
       ]);
-      setDebts(d);
+      setDebts(catchUp.debts);
       setTransactions(txs);
       setPlan(p);
+      if (catchUp.debtsUpdated > 0) {
+        toast.success(
+          t.debts_balance_updated.replace(
+            "{n}",
+            String(catchUp.debtsUpdated)
+          )
+        );
+      }
+      if (catchUp.newlyPaidNames.length > 0) {
+        celebratePaid(catchUp.newlyPaidNames[0]);
+        toast.success(t.debts_mark_paid);
+      }
     } catch {
       toast.error(t.debts_load_error);
     } finally {
       setLoading(false);
     }
-  }, [user, activeBookId, t.debts_load_error]);
+  }, [
+    user,
+    activeBookId,
+    categories,
+    t.debts_load_error,
+    t.debts_balance_updated,
+    t.debts_mark_paid,
+  ]);
 
   useEffect(() => {
     void loadData();
@@ -453,12 +473,14 @@ export default function DebtsPage() {
       annualInterestRate: debt.annualInterestRate,
       primeMargin: debt.primeMargin,
       forcePhase1: debt.forcePhase1,
+      payoffOrder: debt.payoffOrder,
       recurringId: debt.recurringId,
       transactionIds: [...debt.transactionIds],
       matchMerchants: [...debt.matchMerchants],
       categoryId: debt.categoryId,
       note: debt.note,
       dueDate: debt.dueDate,
+      balanceAsOf: debt.balanceAsOf,
       status: debt.status,
     });
     setBalanceStr(debt.balance > 0 ? String(debt.balance) : "");
@@ -515,6 +537,7 @@ export default function DebtsPage() {
         annualInterestRate,
         primeMargin: formPrimeMargin,
         forcePhase1: form.forcePhase1,
+        payoffOrder: form.payoffOrder,
         recurringId: form.recurringId,
         transactionIds: form.transactionIds,
         matchMerchants,
@@ -522,6 +545,12 @@ export default function DebtsPage() {
         note: form.note?.trim() || undefined,
         // "" rather than undefined so clearing the date on edit overwrites it.
         dueDate: form.dueDate || "",
+        // Only stamp "as of now" when the balance is set/changed — otherwise keep
+        // catching up months that haven't been applied yet.
+        balanceAsOf:
+          !editItem || balance !== editItem.balance
+            ? balanceAsOfForManualEdit()
+            : editItem.balanceAsOf ?? balanceAsOfForManualEdit(),
         status,
       };
 
@@ -609,7 +638,9 @@ export default function DebtsPage() {
     );
     await updateDebt(user.uid, activeBookId, debt.id, {
       status: next,
-      ...(next === "paid" ? { balance: 0 } : {}),
+      ...(next === "paid"
+        ? { balance: 0, balanceAsOf: balanceAsOfForManualEdit() }
+        : { balanceAsOf: balanceAsOfForManualEdit() }),
       recurringId,
     });
     toast.success(next === "paid" ? t.debts_mark_paid : t.debts_mark_open);

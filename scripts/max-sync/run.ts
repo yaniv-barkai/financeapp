@@ -7,6 +7,7 @@ import {
 } from "./firebase.js";
 import {
   importRows,
+  loadBookIds,
   loadCategories,
   loadExistingSourceKeys,
   loadMerchantMemory,
@@ -72,11 +73,20 @@ async function main() {
       (min, r) => (r.date < min ? r.date : min),
       startDate
     );
-    const existingKeys = await loadExistingSourceKeys(uid, bookId, dedupFrom);
+    const allBookIds = await loadBookIds(uid);
+    const existingKeys = await loadExistingSourceKeys(
+      uid,
+      bookId,
+      dedupFrom,
+      endDate,
+      allBookIds
+    );
     const seenInBatch = new Set<string>();
     const newRows = scraped.filter((r) => {
       if (existingKeys.has(r.sourceKey) || seenInBatch.has(r.sourceKey)) return false;
       if (r.legacySourceKey && existingKeys.has(r.legacySourceKey)) return false;
+      const soft = r.sourceKey.replace(/^(max|csv|isracard):/, "");
+      if (existingKeys.has(soft)) return false;
       seenInBatch.add(r.sourceKey);
       return true;
     });

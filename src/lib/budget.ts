@@ -4,6 +4,8 @@ import { getMonthKey, getPrevMonthKey } from "./utils";
 export interface CategoryBudgetRow {
   catId: string;
   name: string;
+  icon?: string;
+  color?: string;
   spent: number;
   limit: number;
   pct: number;
@@ -140,6 +142,8 @@ export function buildCategoryBudgetRows(
       return {
         catId: cat.id,
         name: cat.name,
+        icon: cat.icon,
+        color: cat.color,
         spent,
         limit: limit ?? 0,
         pct,

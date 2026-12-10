@@ -4,7 +4,6 @@ import {
   getDocs,
   addDoc,
   updateDoc,
-  deleteDoc,
   query,
   where,
   orderBy,
@@ -81,10 +80,52 @@ export async function updateTransaction(
 export async function deleteTransaction(
   uid: string,
   bookId: string,
-  txId: string
+  tx: Transaction
 ): Promise<void> {
   assertOwner(uid);
-  await deleteDoc(doc(db, "users", uid, "books", bookId, "transactions", txId));
+  const {
+    importSuppressionDocId,
+  } = await import("./import-suppressions");
+  const { israelCalendarDay, softKeyFromTransaction } = await import(
+    "../import/source-key"
+  );
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "users", uid, "books", bookId, "transactions", tx.id));
+
+  const softKey = softKeyFromTransaction(tx);
+  if (softKey) {
+    const date =
+      tx.date instanceof Timestamp
+        ? tx.date.toDate()
+        : tx.date instanceof Date
+          ? tx.date
+          : null;
+    if (date) {
+      const suppressionRef = doc(
+        db,
+        "users",
+        uid,
+        "importSuppressions",
+        importSuppressionDocId(softKey)
+      );
+      batch.set(
+        suppressionRef,
+        {
+          softKey,
+          day: israelCalendarDay(date),
+          amount: tx.amount,
+          merchantNormalized: (tx.merchantNormalized ?? "").trim(),
+          bookId,
+          reason: "deleted",
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+  }
+
+  await batch.commit();
 }
 
 export async function transferTransaction(

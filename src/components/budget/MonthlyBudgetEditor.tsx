@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ChevronLeft,
   ChevronRight,
   Copy,
   Eraser,
+  CreditCard,
+  RefreshCw,
   Sparkles,
   Save,
   TrendingUp,
@@ -22,6 +25,7 @@ import {
   getBudgetEditorSeed,
   saveMonthlyBudget,
 } from "@/lib/firestore/budgets";
+import { catchUpAndGetDebts } from "@/lib/firestore/debts";
 import { getRecurring, toMonthlyRecurringAmount } from "@/lib/firestore/recurring";
 import { getSimulation } from "@/lib/firestore/simulations";
 import {
@@ -37,8 +41,10 @@ import {
   computeIncomeByCategory,
   lookbackMonthKeys,
 } from "@/lib/budget";
+import { isAutoDebtRecurring } from "@/lib/debt-recurring";
 import { getIdToken } from "@/lib/auth-token";
-import { Category, Transaction } from "@/lib/types";
+import { sortDebtsByPayoffOrder } from "@/lib/snowball";
+import { Category, Debt, Transaction } from "@/lib/types";
 import {
   cn,
   formatCurrency,
@@ -60,6 +66,47 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { TransactionCategoryControls } from "@/components/transactions/TransactionCategoryControls";
+
+/** What a debt needs this month: its fixed payment, capped at what's left to pay. */
+function debtRequiredPayment(debt: Debt): number {
+  return Math.min(debt.balance, Math.max(0, debt.monthlyPayment));
+}
+
+/** Debt row inputs: saved budget value when present, else the debt's monthly payment. */
+function debtAmountInputs(
+  debts: Debt[],
+  saved?: Record<string, number>
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const debt of debts) {
+    const value = saved?.[debt.id];
+    next[debt.id] =
+      value !== undefined
+        ? value > 0
+          ? String(Math.round(value))
+          : ""
+        : (() => {
+            const req = debtRequiredPayment(debt);
+            return req > 0 ? String(Math.round(req)) : "";
+          })();
+  }
+  return next;
+}
+
+/** Pull auto debt-payment amounts out of category budgets so debts aren't counted twice. */
+function subtractDebtRecurringFromAmounts(
+  amounts: Record<string, number>,
+  debtRecByCat: Record<string, number>
+): Record<string, number> {
+  const next = { ...amounts };
+  for (const [catId, debtMonthly] of Object.entries(debtRecByCat)) {
+    if (next[catId] === undefined) continue;
+    const reduced = Math.max(0, Math.round(next[catId] - debtMonthly));
+    if (reduced > 0) next[catId] = reduced;
+    else delete next[catId];
+  }
+  return next;
+}
 
 interface SuggestItem {
   catId: string;
@@ -108,6 +155,8 @@ export function MonthlyBudgetEditor() {
   const [budgetMonth, setBudgetMonth] = useState(() => getMonthKey(new Date()));
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [incomeAmounts, setIncomeAmounts] = useState<Record<string, string>>({});
+  const [debtAmounts, setDebtAmounts] = useState<Record<string, string>>({});
+  const [debts, setDebts] = useState<Debt[]>([]);
   const [recurringByCat, setRecurringByCat] = useState<Record<string, number>>({});
   const [recurringIncomeByCat, setRecurringIncomeByCat] = useState<Record<string, number>>({});
   const [prevSpent, setPrevSpent] = useState<Record<string, number>>({});
@@ -158,25 +207,42 @@ export function MonthlyBudgetEditor() {
       const { end: prevEnd } = getMonthRange(prevKey);
       const { start, end } = getMonthRange(budgetMonth);
 
-      const [seed, recurrings, historyTxs, monthTransactions] = await Promise.all([
-        getBudgetEditorSeed(user.uid, activeBookId, budgetMonth, categories),
-        getRecurring(user.uid, activeBookId),
-        getTransactionsByMonth(user.uid, activeBookId, historyStart, prevEnd),
-        getTransactionsByMonth(user.uid, activeBookId, start, end),
-      ]);
+      const [seed, recurrings, historyTxs, monthTransactions, catchUp] =
+        await Promise.all([
+          getBudgetEditorSeed(user.uid, activeBookId, budgetMonth, categories),
+          getRecurring(user.uid, activeBookId),
+          getTransactionsByMonth(user.uid, activeBookId, historyStart, prevEnd),
+          getTransactionsByMonth(user.uid, activeBookId, start, end),
+          catchUpAndGetDebts(user.uid, activeBookId, categories),
+        ]);
+      const allDebts = catchUp.debts;
 
+      const openDebts = sortDebtsByPayoffOrder(
+        allDebts.filter((d) => d.status === "open" && d.balance > 0)
+      );
+      const debtRecurringIds = new Set(
+        allDebts.map((d) => d.recurringId).filter((id): id is string => !!id)
+      );
+
+      // Debt payments get their own rows, so their auto recurrings stay out of category totals.
       const recMap: Record<string, number> = {};
       const recIncomeMap: Record<string, number> = {};
+      const debtRecByCat: Record<string, number> = {};
       for (const r of recurrings.filter((x) => x.active)) {
         const monthly = toMonthlyRecurringAmount(r.amount, r.cadence);
         if (r.type === "expense") {
-          recMap[r.categoryId] = (recMap[r.categoryId] ?? 0) + monthly;
+          if (debtRecurringIds.has(r.id) || isAutoDebtRecurring(r)) {
+            debtRecByCat[r.categoryId] = (debtRecByCat[r.categoryId] ?? 0) + monthly;
+          } else {
+            recMap[r.categoryId] = (recMap[r.categoryId] ?? 0) + monthly;
+          }
         } else if (r.type === "income") {
           recIncomeMap[r.categoryId] = (recIncomeMap[r.categoryId] ?? 0) + monthly;
         }
       }
       setRecurringByCat(recMap);
       setRecurringIncomeByCat(recIncomeMap);
+      setDebts(openDebts);
 
       const prevTxs = historyTxs.filter(
         (tx) => getMonthKey(tx.date.toDate()) === prevKey
@@ -191,7 +257,19 @@ export function MonthlyBudgetEditor() {
       setIsSet(seed.isSet);
       setSeededFrom(seed.seededFrom);
 
-      setAmounts(toInputs(expenseCategories, seed.amounts));
+      let expenseAmounts = seed.amounts;
+      if (seed.debtAmounts === undefined) {
+        // Older months had debt payments inside category budgets — pull them out once.
+        expenseAmounts = subtractDebtRecurringFromAmounts(
+          seed.amounts,
+          debtRecByCat
+        );
+        setDebtAmounts(debtAmountInputs(openDebts));
+      } else {
+        setDebtAmounts(debtAmountInputs(openDebts, seed.debtAmounts));
+      }
+
+      setAmounts(toInputs(expenseCategories, expenseAmounts));
       // Budgets saved before per-category income start from recurring income.
       setIncomeAmounts(
         toInputs(
@@ -212,16 +290,31 @@ export function MonthlyBudgetEditor() {
 
   const parsedAmounts = useMemo(() => parseInputs(amounts), [amounts]);
   const parsedIncomeAmounts = useMemo(() => parseInputs(incomeAmounts), [incomeAmounts]);
+  const parsedDebtAmounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const debt of debts) {
+      const n = parseFloat(debtAmounts[debt.id] ?? "");
+      map[debt.id] = !isNaN(n) && n >= 0 ? n : 0;
+    }
+    return map;
+  }, [debts, debtAmounts]);
 
   const monthlyIncome = useMemo(
     () => Object.values(parsedIncomeAmounts).reduce((s, v) => s + v, 0),
     [parsedIncomeAmounts]
   );
 
-  const totalBudget = useMemo(
+  const totalCategoryBudget = useMemo(
     () => Object.values(parsedAmounts).reduce((s, v) => s + v, 0),
     [parsedAmounts]
   );
+
+  const totalDebtBudget = useMemo(
+    () => Object.values(parsedDebtAmounts).reduce((s, v) => s + v, 0),
+    [parsedDebtAmounts]
+  );
+
+  const totalBudget = totalCategoryBudget + totalDebtBudget;
 
   const totalSpent = useMemo(
     () => Object.values(currentSpent).reduce((s, v) => s + v, 0),
@@ -292,7 +385,8 @@ export function MonthlyBudgetEditor() {
         activeBookId,
         budgetMonth,
         parsedAmounts,
-        parsedIncomeAmounts
+        parsedIncomeAmounts,
+        parsedDebtAmounts
       );
       setIsSet(true);
       setSeededFrom("month");
@@ -309,6 +403,11 @@ export function MonthlyBudgetEditor() {
     }
   };
 
+  const handleFillDebts = () => {
+    setDebtAmounts(debtAmountInputs(debts));
+    toast.success(t.simulation_debts_filled);
+  };
+
   const handleCopyFromSimulation = async () => {
     if (!user || !activeBookId) return;
     setCopyingSim(true);
@@ -320,6 +419,7 @@ export function MonthlyBudgetEditor() {
       }
       setAmounts(toInputs(expenseCategories, sim.amounts));
       setIncomeAmounts(toInputs(incomeCategories, sim.amounts));
+      setDebtAmounts(debtAmountInputs(debts, sim.debtAmounts));
       toast.success(t.monthly_budget_copy_sim_done);
       const skippedWhatIfs = sim.whatIfCategories.filter(
         (c) => (sim.whatIfAmounts[c.id] ?? 0) > 0
@@ -664,7 +764,7 @@ export function MonthlyBudgetEditor() {
               size="sm"
               className="gap-1.5"
               onClick={handleSuggest}
-              disabled={suggesting || loading || totalBudget <= 0}
+              disabled={suggesting || loading || totalCategoryBudget <= 0}
             >
               <Sparkles className="h-3.5 w-3.5" />
               {suggesting ? t.monthly_budget_suggesting : t.monthly_budget_suggest}
@@ -705,6 +805,18 @@ export function MonthlyBudgetEditor() {
             <span className="text-base font-semibold text-red-500 tabular-nums" dir="ltr">
               {formatCurrency(totalBudget, currency)}
             </span>
+            {totalDebtBudget > 0 && (
+              <span className="text-[10px] text-muted-foreground">
+                <span dir="ltr" className="tabular-nums">
+                  {formatCurrency(totalCategoryBudget, currency)}
+                </span>
+                {" + "}
+                <span dir="ltr" className="tabular-nums">
+                  {formatCurrency(totalDebtBudget, currency)}
+                </span>{" "}
+                {t.simulation_section_debts}
+              </span>
+            )}
           </div>
           <div className="flex flex-col gap-0.5 items-start">
             <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
@@ -738,7 +850,9 @@ export function MonthlyBudgetEditor() {
       <CardContent className="pt-4">
         {loading ? (
           <p className={cn("text-sm text-muted-foreground py-6", align)}>{t.monthly_budget_loading}</p>
-        ) : expenseCategories.length === 0 && incomeCategories.length === 0 ? (
+        ) : expenseCategories.length === 0 &&
+          incomeCategories.length === 0 &&
+          debts.length === 0 ? (
           <p className={cn("text-sm text-muted-foreground py-6", align)}>{t.categories_no_categories}</p>
         ) : (
           <div className="space-y-6">
@@ -752,6 +866,105 @@ export function MonthlyBudgetEditor() {
               <div className="space-y-2">
                 {renderSectionHeader(t.monthly_budget_section_expenses)}
                 {expenseCategories.map((cat) => renderCategoryRow(cat, false))}
+              </div>
+            )}
+            {debts.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <h3 className={cn("text-sm font-semibold text-muted-foreground", align)}>
+                    {t.simulation_section_debts}
+                  </h3>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleFillDebts}
+                    disabled={loading}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 me-1" />
+                    {t.simulation_debts_fill}
+                  </Button>
+                </div>
+                <p className={cn("text-xs text-muted-foreground px-1", align)}>
+                  {t.monthly_budget_debts_hint}{" "}
+                  <Link
+                    href="/debts"
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    {t.payoff_manage_debts}
+                  </Link>
+                </p>
+                <div className="hidden sm:flex items-center gap-2 px-2 text-[11px] text-muted-foreground">
+                  <span className={cn("min-w-0 flex-1", align)}>
+                    {t.simulation_col_debt}
+                  </span>
+                  <span className="w-[90px] shrink-0 text-center">
+                    {t.monthly_budget_col_recurring}
+                  </span>
+                  <span className="w-[90px] shrink-0 text-center">—</span>
+                  <span className="w-[90px] shrink-0 text-center">—</span>
+                  <span className="w-[110px] shrink-0 text-center">
+                    {t.monthly_budget_col_budget}
+                  </span>
+                </div>
+                {debts.map((debt) => {
+                  const required = debtRequiredPayment(debt);
+                  return (
+                    <div
+                      key={debt.id}
+                      className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 sm:flex-row sm:items-center"
+                    >
+                      <div className={cn("flex min-w-0 flex-1 items-center gap-2", align)}>
+                        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                          <CreditCard className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium">{debt.name}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {t.simulation_debt_balance.replace(
+                              "{amount}",
+                              formatCurrency(debt.balance, currency)
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="w-full text-start text-xs tabular-nums text-muted-foreground sm:w-[90px] sm:shrink-0 sm:text-center">
+                        <span className={cn("sm:hidden text-muted-foreground me-1", align)}>
+                          {t.monthly_budget_col_recurring}:
+                        </span>
+                        <span dir="ltr" className="inline-block">
+                          {required > 0 ? formatCurrency(required, currency) : "—"}
+                        </span>
+                      </div>
+                      <div className="hidden sm:block w-[90px] shrink-0 text-center text-xs text-muted-foreground">
+                        —
+                      </div>
+                      <div className="hidden sm:block w-[90px] shrink-0 text-center text-xs text-muted-foreground">
+                        —
+                      </div>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="10"
+                        inputMode="decimal"
+                        className={cn(
+                          "h-8 w-full text-sm tabular-nums sm:w-[110px] sm:shrink-0",
+                          isRtl && "text-right"
+                        )}
+                        placeholder="0"
+                        value={debtAmounts[debt.id] ?? ""}
+                        onChange={(e) =>
+                          setDebtAmounts((prev) => ({
+                            ...prev,
+                            [debt.id]: e.target.value,
+                          }))
+                        }
+                        aria-label={debt.name}
+                        dir="ltr"
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
