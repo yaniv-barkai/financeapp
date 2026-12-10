@@ -139,7 +139,7 @@ export async function transferTransaction(
   const batch = writeBatch(db);
   const newRef = doc(txRef(uid, toBookId));
   const { id: _id, ...txData } = tx;
-  batch.set(newRef, txData);
+  batch.set(newRef, withoutUndefined(txData));
   batch.delete(doc(db, "users", uid, "books", fromBookId, "transactions", tx.id));
   await batch.commit();
 }

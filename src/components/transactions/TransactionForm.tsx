@@ -5,7 +5,7 @@ import { Timestamp } from "firebase/firestore";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { useAppStore } from "@/lib/store";
 import { useLocale } from "@/components/providers/LocaleProvider";
-import { addTransaction, updateTransaction } from "@/lib/firestore/transactions";
+import { addTransaction, updateTransaction, transferTransaction } from "@/lib/firestore/transactions";
 import { upsertMerchant } from "@/lib/firestore/merchants";
 import { lookupMerchantCategory } from "@/lib/firestore/merchants";
 import { Transaction } from "@/lib/types";
@@ -17,6 +17,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface Props {
   existing?: Transaction;
@@ -26,12 +33,13 @@ interface Props {
 
 export function TransactionForm({ existing, onDone, defaultType = "expense" }: Props) {
   const { user } = useAuth();
-  const { activeBookId, merchants, categories, setMerchants, bumpTxVersion } = useAppStore();
+  const { activeBookId, books, merchants, categories, setMerchants, bumpTxVersion } = useAppStore();
   const { t } = useLocale();
 
   const [type, setType] = useState<"income" | "expense">(existing?.type ?? defaultType);
   const [amount, setAmount] = useState(existing ? String(existing.amount) : "");
   const [categoryId, setCategoryId] = useState(existing?.categoryId ?? "");
+  const [bookId, setBookId] = useState(activeBookId ?? "");
   const [merchantDisplay, setMerchantDisplay] = useState(existing?.merchantDisplay ?? "");
   const [note, setNote] = useState(existing?.note ?? "");
   const [date, setDate] = useState(
@@ -69,17 +77,36 @@ export function TransactionForm({ existing, onDone, defaultType = "expense" }: P
         ...(!existing ? { source: "manual" as const } : {}),
       };
 
+      const targetBookId = existing && bookId ? bookId : activeBookId;
+
       if (existing) {
-        await updateTransaction(user.uid, activeBookId, existing.id, txData);
+        if (targetBookId !== activeBookId) {
+          const updatedTx: Transaction = {
+            ...existing,
+            type,
+            amount: parseFloat(amount),
+            categoryId,
+            merchantDisplay: merchantDisplay || undefined,
+            merchantNormalized: normalized || undefined,
+            date: Timestamp.fromDate(new Date(date + "T12:00:00")),
+            note: note || undefined,
+            tags,
+          };
+          await transferTransaction(user.uid, activeBookId, targetBookId, updatedTx);
+        } else {
+          await updateTransaction(user.uid, activeBookId, existing.id, txData);
+        }
       } else {
         await addTransaction(user.uid, activeBookId, txData);
       }
 
       if (merchantDisplay) {
-        await upsertMerchant(user.uid, activeBookId, merchantDisplay, categoryId);
-        const { getMerchants } = await import("@/lib/firestore/merchants");
-        const updated = await getMerchants(user.uid, activeBookId);
-        setMerchants(updated);
+        await upsertMerchant(user.uid, targetBookId, merchantDisplay, categoryId);
+        if (targetBookId === activeBookId) {
+          const { getMerchants } = await import("@/lib/firestore/merchants");
+          const updated = await getMerchants(user.uid, activeBookId);
+          setMerchants(updated);
+        }
       }
 
       bumpTxVersion();
@@ -156,6 +183,30 @@ export function TransactionForm({ existing, onDone, defaultType = "expense" }: P
           ) : null;
         })()}
       </div>
+
+      {existing && books.length > 1 && (
+        <div className="space-y-1.5">
+          <Label>{t.form_book}</Label>
+          <Select value={bookId} onValueChange={setBookId}>
+            <SelectTrigger>
+              <SelectValue placeholder={t.transactions_select_book} />
+            </SelectTrigger>
+            <SelectContent>
+              {books.map((b) => (
+                <SelectItem key={b.id} value={b.id}>
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: b.color }}
+                    />
+                    {b.name}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <Label>{t.form_note}</Label>

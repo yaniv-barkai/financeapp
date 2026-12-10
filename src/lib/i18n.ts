@@ -658,6 +658,7 @@ export interface Translations {
   form_amount: string;
   form_date: string;
   form_category: string;
+  form_book: string;
   form_merchant: string;
   form_merchant_placeholder: string;
   form_note: string;
@@ -1460,6 +1461,7 @@ const en: Translations = {
   form_amount: "Amount",
   form_date: "Date",
   form_category: "Category",
+  form_book: "Book",
   form_merchant: "Merchant / Description",
   form_merchant_placeholder: "e.g. Trader Joe's",
   form_note: "Note",
@@ -2255,6 +2257,7 @@ const he: Translations = {
   form_amount: "סכום",
   form_date: "תאריך",
   form_category: "קטגוריה",
+  form_book: "ספר",
   form_merchant: "ספק / תיאור",
   form_merchant_placeholder: "לדוגמה: סופרמרקט",
   form_note: "הערה",

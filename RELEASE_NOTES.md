@@ -2,6 +2,10 @@
 
 Newest first. Format: `vMAJOR.MINOR` (two-digit minor). See `.cursor/rules/versioning.mdc`.
 
+## v1.19 — 2026-12-10
+
+- You can now change a transaction’s book directly inside the Edit Transaction dialog (when you have multiple books), saving any other edits and moving it in one step.
+
 ## v1.18 — 2026-12-01
 
 - Budget alert emails now mirror the home “Monthly Budget” rows (icon, spent/limit, progress bar, left/over) and always link back to the live app.
