@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -52,6 +52,8 @@ import {
   getCategoryDisplayName,
   getMonthKey,
   getMonthRange,
+  getNextMonthKey,
+  getPeriodKey,
   getPrevMonthKey,
   parseMonthKey,
 } from "@/lib/utils";
@@ -147,12 +149,15 @@ function parseInputs(inputs: Record<string, string>): Record<string, number> {
 
 export function MonthlyBudgetEditor() {
   const { user } = useAuth();
-  const { activeBookId, categories, currency, setMerchants } = useAppStore();
+  const { activeBookId, categories, currency, setMerchants, monthStartDay } = useAppStore();
   const bumpTxVersion = useAppStore((s) => s.bumpTxVersion);
   const { t, locale } = useLocale();
   const isRtl = locale === "he";
 
-  const [budgetMonth, setBudgetMonth] = useState(() => getMonthKey(new Date()));
+  const [budgetMonth, setBudgetMonth] = useState(() =>
+    getPeriodKey(new Date(), monthStartDay)
+  );
+  const prevStartDayRef = useRef(monthStartDay);
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [incomeAmounts, setIncomeAmounts] = useState<Record<string, string>>({});
   const [debtAmounts, setDebtAmounts] = useState<Record<string, string>>({});
@@ -186,15 +191,29 @@ export function MonthlyBudgetEditor() {
   );
 
   const date = parseMonthKey(budgetMonth);
-  const monthLabel = new Intl.DateTimeFormat(isRtl ? "he-IL" : "en-US", {
+  const intlLocale = isRtl ? "he-IL" : "en-US";
+  const monthLabel = new Intl.DateTimeFormat(intlLocale, {
     month: "long",
     year: "numeric",
   }).format(date);
-  const currentKey = getMonthKey(new Date());
-  const maxKey = getMonthKey(addMonths(new Date(), 1));
+  let rangeLabel: string | null = null;
+  if (monthStartDay > 1) {
+    const { start, end } = getMonthRange(budgetMonth, monthStartDay);
+    const fmt = new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short" });
+    rangeLabel = `${fmt.format(start)} – ${fmt.format(end)}`;
+  }
+  const currentKey = getPeriodKey(new Date(), monthStartDay);
+  const maxKey = getNextMonthKey(currentKey);
   const canGoNext = budgetMonth < maxKey;
   const PrevIcon = isRtl ? ChevronRight : ChevronLeft;
   const NextIcon = isRtl ? ChevronLeft : ChevronRight;
+
+  useEffect(() => {
+    if (prevStartDayRef.current === monthStartDay) return;
+    const prevCurrentKey = getPeriodKey(new Date(), prevStartDayRef.current);
+    prevStartDayRef.current = monthStartDay;
+    setBudgetMonth((cur) => (cur === prevCurrentKey ? currentKey : cur));
+  }, [monthStartDay, currentKey]);
 
   const load = async () => {
     if (!user || !activeBookId) return;
@@ -203,9 +222,9 @@ export function MonthlyBudgetEditor() {
       const prevKey = getPrevMonthKey(budgetMonth);
       const historyKeys = lookbackMonthKeys(prevKey, 3);
       const historyStartKey = historyKeys[0] ?? prevKey;
-      const { start: historyStart } = getMonthRange(historyStartKey);
-      const { end: prevEnd } = getMonthRange(prevKey);
-      const { start, end } = getMonthRange(budgetMonth);
+      const { start: historyStart } = getMonthRange(historyStartKey, monthStartDay);
+      const { end: prevEnd } = getMonthRange(prevKey, monthStartDay);
+      const { start, end } = getMonthRange(budgetMonth, monthStartDay);
 
       const [seed, recurrings, historyTxs, monthTransactions, catchUp] =
         await Promise.all([
@@ -245,12 +264,12 @@ export function MonthlyBudgetEditor() {
       setDebts(openDebts);
 
       const prevTxs = historyTxs.filter(
-        (tx) => getMonthKey(tx.date.toDate()) === prevKey
+        (tx) => getPeriodKey(tx.date.toDate(), monthStartDay) === prevKey
       );
       setPrevSpent(computeExpenseByCategory(prevTxs));
-      setAvg3Spent(averageExpenseByCategory(historyTxs, historyKeys));
+      setAvg3Spent(averageExpenseByCategory(historyTxs, historyKeys, monthStartDay));
       setPrevIncome(computeIncomeByCategory(prevTxs));
-      setAvg3Income(averageIncomeByCategory(historyTxs, historyKeys));
+      setAvg3Income(averageIncomeByCategory(historyTxs, historyKeys, monthStartDay));
       setMonthTxs(monthTransactions);
       setCurrentSpent(computeExpenseByCategory(monthTransactions));
       setCurrentIncome(computeIncomeByCategory(monthTransactions));
@@ -286,7 +305,7 @@ export function MonthlyBudgetEditor() {
     setSelectedCategoryId(null);
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, activeBookId, budgetMonth, categories.length]);
+  }, [user, activeBookId, budgetMonth, categories.length, monthStartDay]);
 
   const parsedAmounts = useMemo(() => parseInputs(amounts), [amounts]);
   const parsedIncomeAmounts = useMemo(() => parseInputs(incomeAmounts), [incomeAmounts]);
@@ -712,7 +731,12 @@ export function MonthlyBudgetEditor() {
             >
               <PrevIcon className="h-4 w-4" />
             </Button>
-            <span className="font-semibold text-sm min-w-[120px] text-center">{monthLabel}</span>
+            <span className="min-w-[120px] text-center">
+              <span className="block font-semibold text-sm">{monthLabel}</span>
+              {rangeLabel && (
+                <span className="block text-xs text-muted-foreground">{rangeLabel}</span>
+              )}
+            </span>
             <Button
               variant="outline"
               size="icon"

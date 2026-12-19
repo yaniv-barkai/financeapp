@@ -9,9 +9,9 @@ import {
 import { UserSettings } from "@/lib/types";
 import {
   daysUntilMonthEnd,
-  getMonthKey,
   getMonthRange,
   getNextMonthKey,
+  getPeriodKey,
 } from "@/lib/utils";
 import {
   buildGuideEmailDigest,
@@ -371,9 +371,10 @@ export async function forceSendAlertEmails(
   const to = await resolveAlertRecipient(uid);
   if (!to) throw new Error("No email address on this account");
 
-  const monthKey = getMonthKey(new Date());
+  const monthStartDay = settings.monthStartDay ?? 1;
+  const monthKey = getPeriodKey(new Date(), monthStartDay);
   const nextMonthKey = getNextMonthKey(monthKey);
-  const { start, end } = getMonthRange(monthKey);
+  const { start, end } = getMonthRange(monthKey, monthStartDay);
   const currency = settings.currency ?? "ILS";
 
   const categories = await loadCategories(uid, bookId);
@@ -455,8 +456,9 @@ export async function runBudgetAlertsForUser(uid: string): Promise<number> {
     return 0;
   }
 
-  const monthKey = getMonthKey(new Date());
-  const { start, end } = getMonthRange(monthKey);
+  const monthStartDay = settings.monthStartDay ?? 1;
+  const monthKey = getPeriodKey(new Date(), monthStartDay);
+  const { start, end } = getMonthRange(monthKey, monthStartDay);
   const currency = settings.currency ?? "ILS";
   const nextMonthKey = getNextMonthKey(monthKey);
 

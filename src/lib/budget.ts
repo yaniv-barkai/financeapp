@@ -1,5 +1,5 @@
 import { Category, Transaction } from "./types";
-import { getMonthKey, getPrevMonthKey } from "./utils";
+import { getPeriodKey, getPrevMonthKey } from "./utils";
 
 export interface CategoryBudgetRow {
   catId: string;
@@ -57,7 +57,8 @@ export function lookbackMonthKeys(endKey: string, count: number): string[] {
 function averageByCategory(
   transactions: Transaction[],
   monthKeys: string[],
-  computeForMonth: (txs: Transaction[]) => Record<string, number>
+  computeForMonth: (txs: Transaction[]) => Record<string, number>,
+  startDay = 1
 ): Record<string, number> {
   if (monthKeys.length === 0) return {};
 
@@ -65,7 +66,7 @@ function averageByCategory(
   for (const key of monthKeys) byMonth.set(key, []);
 
   for (const tx of transactions) {
-    const mk = getMonthKey(tx.date.toDate());
+    const mk = getPeriodKey(tx.date.toDate(), startDay);
     const bucket = byMonth.get(mk);
     if (bucket) bucket.push(tx);
   }
@@ -95,9 +96,10 @@ function averageByCategory(
  */
 export function averageExpenseByCategory(
   transactions: Transaction[],
-  monthKeys: string[]
+  monthKeys: string[],
+  startDay = 1
 ): Record<string, number> {
-  return averageByCategory(transactions, monthKeys, computeExpenseByCategory);
+  return averageByCategory(transactions, monthKeys, computeExpenseByCategory, startDay);
 }
 
 /**
@@ -106,9 +108,10 @@ export function averageExpenseByCategory(
  */
 export function averageIncomeByCategory(
   transactions: Transaction[],
-  monthKeys: string[]
+  monthKeys: string[],
+  startDay = 1
 ): Record<string, number> {
-  return averageByCategory(transactions, monthKeys, computeIncomeByCategory);
+  return averageByCategory(transactions, monthKeys, computeIncomeByCategory, startDay);
 }
 
 /**

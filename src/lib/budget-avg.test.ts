@@ -65,6 +65,34 @@ describe("averageExpenseByCategory", () => {
   it("returns empty for empty month keys", () => {
     assert.deepEqual(averageExpenseByCategory([tx("food", 100, "2026-08")], []), {});
   });
+
+  it("buckets transactions by period when startDay > 1", () => {
+    const keys = ["2026-07", "2026-08"];
+    const txOnDay = (categoryId: string, amount: number, y: number, m: number, d: number) =>
+      ({
+        id: "t",
+        categoryId,
+        amount,
+        type: "expense",
+        date: Timestamp.fromDate(new Date(y, m - 1, d)),
+      }) as Transaction;
+
+    // With startDay = 10:
+    // 2026-07 period = Jul 10 – Aug 9 -> Aug 5 belongs to 2026-07
+    // 2026-08 period = Aug 10 – Sep 9 -> Aug 10 & Sep 5 belong to 2026-08
+    assert.deepEqual(
+      averageExpenseByCategory(
+        [
+          txOnDay("food", 200, 2026, 8, 5),
+          txOnDay("food", 100, 2026, 8, 10),
+          txOnDay("food", 300, 2026, 9, 5),
+        ],
+        keys,
+        10
+      ),
+      { food: 300 }
+    );
+  });
 });
 
 describe("averageIncomeByCategory", () => {

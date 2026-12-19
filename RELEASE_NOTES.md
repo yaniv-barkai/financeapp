@@ -2,6 +2,10 @@
 
 Newest first. Format: `vMAJOR.MINOR` (two-digit minor). See `.cursor/rules/versioning.mdc`.
 
+## v1.20 — 2026-12-10
+
+- Fixed the monthly budget editor and budget alerts to use your configured month start day from Settings (instead of always counting from the 1st of the calendar month) for current spending, previous month, and 3-month averages, and display the active period date range in the budget header.
+
 ## v1.19 — 2026-12-10
 
 - You can now change a transaction’s book directly inside the Edit Transaction dialog (when you have multiple books), saving any other edits and moving it in one step.
