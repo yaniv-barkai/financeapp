@@ -297,4 +297,7 @@ export interface ImportRow {
   /** Tag display names to resolve to IDs (e.g. card last-4) before review. */
   pendingTagNames?: string[];
   imported?: boolean;
+  note?: string;
+  installments?: { number: number; total: number };
+  originalAmount?: number;
 }

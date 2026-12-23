@@ -2,6 +2,10 @@
 
 Newest first. Format: `vMAJOR.MINOR` (two-digit minor). See `.cursor/rules/versioning.mdc`.
 
+## v1.21 — 2026-12-22
+
+- MAX Excel import now matches MAX’s billing view: on the “עסקאות במועד החיוב” sheet, transactions use **תאריך חיוב** (not only תאריך עסקה), installment rows carry their “תשלום N מתוך M” note, and totals align with the statement total in the file.
+
 ## v1.20 — 2026-12-10
 
 - Fixed the monthly budget editor and budget alerts to use your configured month start day from Settings (instead of always counting from the 1st of the calendar month) for current spending, previous month, and 3-month averages, and display the active period date range in the budget header.

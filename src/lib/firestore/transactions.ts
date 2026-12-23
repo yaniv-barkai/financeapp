@@ -153,6 +153,8 @@ export interface ImportableTransaction {
   date: Timestamp;
   note?: string;
   tags: string[];
+  installments?: { number: number; total: number };
+  originalAmount?: number;
   source?: import("../types").TransactionSource;
   sourceKey?: string;
 }

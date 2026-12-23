@@ -175,14 +175,16 @@ export function markKnownRows(
     const soft = buildDuplicateMatchKey(
       row.date,
       row.amount,
-      row.merchantNormalized
+      row.merchantNormalized,
+      row.installments
     );
     const sourceKey = buildImportSourceKey(
       source,
       row.date,
       row.amount,
       row.merchantNormalized,
-      row.tags
+      row.tags,
+      row.installments
     );
     const queue = remaining.get(soft);
     if (queue && queue.length > 0) {

@@ -101,4 +101,78 @@ describe("MAX extractor", () => {
 
     assert.deepEqual(result.pendingTagNames.sort(), ["4413", "5525"]);
   });
+
+  it("uses billing date on the charge-date sheet and keeps installment notes", () => {
+    const workbook: ParsedXlsx = {
+      sheets: [
+        {
+          name: "עסקאות במועד החיוב",
+          rows: [
+            ["01/2027"],
+            [
+              "תאריך עסקה",
+              "שם בית העסק",
+              "קטגוריה",
+              "4 ספרות אחרונות של כרטיס האשראי",
+              "סוג עסקה",
+              "סכום חיוב",
+              "מטבע חיוב",
+              "סכום עסקה מקורי",
+              "מטבע עסקה מקורי",
+              "תאריך חיוב",
+              "הערות",
+            ],
+            [
+              "09-12-2026",
+              "מרקט בעיר",
+              "מזון",
+              "3045",
+              "רגילה",
+              "14.9",
+              "₪",
+              "14.9",
+              "₪",
+              "10-01-2027",
+              "",
+            ],
+            [
+              "27-08-2026",
+              "ישיר ביטוח חובה",
+              "ביטוח",
+              "3045",
+              "תשלומים",
+              "135.25",
+              "₪",
+              "1623",
+              "₪",
+              "10-01-2027",
+              "תשלום 5 מתוך 12",
+            ],
+            ["סך הכל"],
+            ["150.15₪"],
+          ],
+        },
+      ],
+    };
+
+    const result = extractMaxTransactions(workbook, {
+      merchantMemory: {},
+      defaultCategoryId: "",
+      defaultBookId: "book-1",
+    });
+
+    assert.equal(result.rows.length, 2);
+    const [market, insurance] = result.rows;
+    assert.equal(market.date.getFullYear(), 2027);
+    assert.equal(market.date.getMonth(), 0);
+    assert.equal(market.date.getDate(), 10);
+    assert.equal(insurance.installments?.number, 5);
+    assert.equal(insurance.installments?.total, 12);
+    assert.equal(insurance.note, "תשלום 5 מתוך 12");
+    assert.equal(insurance.date.getDate(), 10);
+    const sum = result.rows
+      .filter((r) => r.type === "expense")
+      .reduce((s, r) => s + r.amount, 0);
+    assert.equal(sum, 150.15);
+  });
 });

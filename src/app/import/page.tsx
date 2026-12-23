@@ -309,6 +309,9 @@ export default function ImportPage() {
       const importedIds = new Set<string>();
       for (const [bookId, bookRows] of byBook) {
         const merchantUpdates: Array<{ normalized: string; display: string; categoryId: string }> = [];
+        const importSource: "csv" | "max" = /max/i.test(detectedFormat ?? "")
+          ? "max"
+          : "csv";
         const txRows = bookRows.map((r) => {
           importedIds.add(r.id);
           if (r.merchantNormalized) {
@@ -326,14 +329,18 @@ export default function ImportPage() {
             ...(r.merchantNormalized ? { merchantNormalized: r.merchantNormalized } : {}),
             date: Timestamp.fromDate(r.date),
             tags: r.tags ?? [],
-            source: "csv" as const,
+            source: importSource,
             sourceKey: buildImportSourceKey(
-              "csv",
+              importSource,
               r.date,
               r.amount,
               r.merchantNormalized,
-              r.tags
+              r.tags,
+              r.installments
             ),
+            ...(r.note ? { note: r.note } : {}),
+            ...(r.installments ? { installments: r.installments } : {}),
+            ...(r.originalAmount != null ? { originalAmount: r.originalAmount } : {}),
           };
         });
         await batchImportTransactions(user.uid, bookId, txRows, merchantUpdates);
@@ -341,7 +348,7 @@ export default function ImportPage() {
 
       // Intentional re-import clears "deleted" suppressions for those fingerprints.
       const softKeys = readyToImport.map((r) =>
-        buildDuplicateMatchKey(r.date, r.amount, r.merchantNormalized)
+        buildDuplicateMatchKey(r.date, r.amount, r.merchantNormalized, r.installments)
       );
       try {
         await clearImportSuppressions(user.uid, softKeys);
